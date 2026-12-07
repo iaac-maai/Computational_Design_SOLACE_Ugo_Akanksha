@@ -1,0 +1,6 @@
+# Rhino lock/backup files and generated build report
+*.3dmbak
+*.rhl
+*.ghbak
+gh/build_report.txt
+__pycache__/

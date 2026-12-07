@@ -41,7 +41,7 @@ import rhinoscriptsyntax as rs
 def curves_from(x):
     if x is None:
         return []
-    if not isinstance(x, (list, tuple)):
+    if not isinstance(x, (list, tuple, System.Collections.IList)):
         x = [x]
     out = []
     for c in x:
@@ -196,7 +196,7 @@ else:
             if inside[i] and inside[i + 1] and inside[i + nu + 1] and inside[i + nu]:
                 mesh.Faces.AddFace(i, i + 1, i + nu + 1, i + nu)
     mesh.Normals.ComputeNormals()
-    mesh.Compact()
+    # (no mesh.Compact(): it would delete unused vertices and shift indices vs the grid)
 
     # ------------------------------------------------------------ A5: 3D landscape
     landscape = mesh.DuplicateMesh()

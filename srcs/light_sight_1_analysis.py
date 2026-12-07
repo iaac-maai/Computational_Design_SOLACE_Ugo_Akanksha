@@ -30,7 +30,7 @@ n_rays = int(rays) if rays else 24
 def curves_from(x):
     if x is None:
         return []
-    if not isinstance(x, (list, tuple)):
+    if not isinstance(x, (list, tuple, System.Collections.IList)):
         x = [x]
     out_ = []
     for c in x:
