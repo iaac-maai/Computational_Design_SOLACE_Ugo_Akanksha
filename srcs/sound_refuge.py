@@ -1,304 +1,227 @@
+#! python3
+"""SOLACE  B: Sound & Refuge  (Person B, Akanksha)
+
+Takes the grid from component 1 (Light & Sight), works out two more things at
+every grid point, then mixes all four into one score:
+
+    noise    how loud is it here?
+    escape   how far do I have to walk to a quiet room?
+    score    exposure + glare + noise + escape, weighted
+    warning  score is high AND the quiet room is far away
+
+Inputs
+    pts, nu, nv, inside,      from component 1: the grid points, the grid size,
+    exposure, glare           which points are inside a room, and A's two measures
+    walls        Curve  List  SOLACE_Walls (leave gaps for doors)
+    noise        Point  List  SOLACE_Noise: one point at each noisy thing
+    quiet        Curve  List  SOLACE_Quiet: outline of each quiet room
+    rooms        Curve  List  SOLACE_Rooms: only used for the room report
+    preset       str    Item  balanced / noise_sensitive / light_sensitive /
+                              needs_refuge, or "sliders" to use the four weights
+    w_exposure, w_glare,      how much each measure counts in the score (0 to 3)
+    w_noise, w_escape
+    half_dist    float  Item  noise is half as loud at this distance, in m   (3)
+    wall_pass    float  Item  share of noise that gets through one wall     (0.4)
+    far_walk     float  Item  this many metres of walking counts as "too far" (20)
+    warn_score   float  Item  warning when the score is at least this       (0.5)
+    warn_dist    float  Item  ...and the quiet room is further than this, m  (6)
+
+Outputs
+    noise_load   0 to 1 per point
+    escape       0 to 1 per point
+    escape_m     walking metres to the nearest quiet room (-1 = no way out)
+    score        0 to 1 per point
+    warnings     True / False per point
+    report       one line per room, worst room first
+    mean_score   one number for the whole plan
+    info         a short summary
+
+Every list has one value per grid point, in component 1's order (i = v * nu + u).
+Points outside the rooms keep the value 0. 1 always means more load.
 """
-SOLACE - Person B: Sound & Refuge
-Paste this whole file into ONE Grasshopper Script component (Python 3, Rhino 8).
-It sits between Person A's two components:
-
-    light_sight_1_analysis  --pts, nu, nv, inside, exposure, glare-->  THIS
-    THIS  --score, warnings-->  light_sight_2_visuals
-
-INPUTS (right-click each input and set Type hint / Item access as shown):
-    pts         Point3d  List   from component 1
-    nu          int      Item   from component 1
-    nv          int      Item   from component 1
-    inside      bool     List   from component 1
-    exposure    float    List   from component 1
-    glare       float    List   from component 1
-    rooms       Curve    List   closed curves from layer SOLACE_Rooms (for the room report)
-    walls       Curve    List   curves from layer SOLACE_Walls (gaps = doors)
-    noise       Point3d  List   points from layer SOLACE_Noise
-    quiet       Curve    List   closed curves from layer SOLACE_Quiet
-    preset      str      Item   balanced / noise_sensitive / light_sensitive / needs_refuge
-                                (leave empty to use the 4 weight sliders)
-    w_exposure  float    Item   weight 0-3 (default 1)
-    w_glare     float    Item   weight 0-3 (default 1)
-    w_noise     float    Item   weight 0-3 (default 1)
-    w_escape    float    Item   weight 0-3 (default 1)
-    warn_score  float    Item   warning if score >= this (default 0.50)
-    warn_dist   float    Item   ... AND nearest quiet room is further than this, in m (default 6)
-    csv_path    str      Item   optional, e.g. C:\\Users\\me\\Desktop\\solace.csv
-    export      bool     Item   Button: writes the CSV
-
-OUTPUTS (create these outputs on the component):
-    noise_load, escape, escape_m, score, warnings, report, mean_score, info
-
-DATA CONTRACT (same as Person A, do not change):
-    index i = v * nu + u, row by row from the bottom-left
-    points outside rooms stay in the list with value 0
-    noise  = min(sum / 1.0, 1)        escape = min(walking metres / 20, 1)
-    1 always means more sensory load
-"""
-import csv
 import heapq
 import math
-import System
+
 import Rhino.Geometry as rg
 import rhinoscriptsyntax as rs
 
-# ---------------------------------------------------------------- settings
-NOISE_FALLOFF = 3.0     # metres: a source is half as loud at this distance
-WALL_LOSS = 0.4         # fraction of sound that gets through each wall
-NOISE_MAX = 1.0         # fixed scaling for noise
-ESCAPE_MAX = 20.0       # fixed scaling for escape (metres of walking)
-
 PRESETS = {
-    #                   exposure glare noise escape
-    "balanced":        (1.0, 1.0, 1.0, 1.0),
-    "noise_sensitive": (0.5, 0.5, 3.0, 1.0),
-    "light_sensitive": (1.5, 3.0, 0.5, 1.0),
-    "needs_refuge":    (0.5, 0.5, 1.0, 3.0),
+    #                    exposure  glare  noise  escape
+    "balanced":         (1.0,      1.0,   1.0,   1.0),
+    "noise_sensitive":  (0.5,      0.5,   3.0,   1.0),
+    "light_sensitive":  (1.5,      3.0,   0.5,   1.0),
+    "needs_refuge":     (0.5,      0.5,   1.0,   3.0),
 }
 
 
-def num(x, default):
-    return float(x) if x is not None else default
+def setting(value, default):
+    """Use the slider if it is connected, otherwise the default."""
+    return default if value is None else float(value)
 
 
-# ---------------------------------------------------------------- helpers
-def as_list(x):
-    if x is None:
-        return []
-    if not isinstance(x, (list, tuple, System.Collections.IList)):
-        return [x]
-    return list(x)
+HALF_DIST = setting(half_dist, 3.0)
+WALL_PASS = setting(wall_pass, 0.4)
+FAR_WALK = setting(far_walk, 20.0)
+WARN_SCORE = setting(warn_score, 0.5)
+WARN_DIST = setting(warn_dist, 6.0)
 
 
-def curves_from(x):
-    """Curves from GH geometry or Rhino object ids. Returns [(curve, name)]."""
-    out_ = []
-    for c in as_list(x):
-        name = None
-        if isinstance(c, System.Guid):
-            name = rs.ObjectName(c)
-            c = rs.coercecurve(c)
-        if c is not None:
-            out_.append((c, name))
-    return out_
+# ------------------------------------------------------------------ helpers
+def corners(curve):
+    """The corner points of a line or polyline, as (x, y) pairs."""
+    ok, polyline = curve.TryGetPolyline()
+    if not ok:  # a curved line: sample 16 points along it
+        polyline = [curve.PointAt(t) for t in curve.DivideByCount(16, True)]
+    return [(p.X, p.Y) for p in polyline]
 
 
-def points_from(x):
-    out_ = []
-    for p in as_list(x):
-        if isinstance(p, System.Guid):
-            p = rs.coerce3dpoint(p)
-        if p is not None:
-            out_.append((p.X, p.Y))
-    return out_
-
-
-def curve_pts(c):
-    ok, pl = c.TryGetPolyline()
-    if ok:
-        return [(pl[k].X, pl[k].Y) for k in range(pl.Count)]
-    params = c.DivideByCount(16, True)
-    return [(c.PointAt(t).X, c.PointAt(t).Y) for t in params] if params else []
-
-
-def to_segments(curves):
-    segs = []
-    for c, _ in curves:
-        p_ = curve_pts(c)
-        for k in range(len(p_) - 1):
-            segs.append((p_[k], p_[k + 1]))
-    return segs
-
-
-def to_polygons(curves):
-    polys = []
-    for c, _ in curves:
-        p_ = curve_pts(c)
-        if len(p_) > 1 and p_[0] == p_[-1]:
-            p_ = p_[:-1]
-        if len(p_) >= 3:
-            polys.append(p_)
-    return polys
-
-
-def in_polygon(x, y, poly):
-    """Even-odd test: is (x, y) inside the polygon?"""
-    inside_ = False
-    j = len(poly) - 1
-    for i in range(len(poly)):
-        xi, yi = poly[i]
-        xj, yj = poly[j]
-        if (yi > y) != (yj > y):
-            if x < (xj - xi) * (y - yi) / (yj - yi) + xi:
-                inside_ = not inside_
-        j = i
-    return inside_
-
-
-def crosses(p, q, seg, tol=1e-6):
-    """True if the line p->q crosses the wall segment (touching the ends does not count)."""
-    (ax, ay), (bx, by) = seg
-    dx, dy = q[0] - p[0], q[1] - p[1]
-    ex, ey = bx - ax, by - ay
+def crosses(a, b, wall):
+    """Does the straight line from a to b cross this wall?"""
+    (x1, y1), (x2, y2) = wall
+    dx, dy = b[0] - a[0], b[1] - a[1]          # direction of our line
+    ex, ey = x2 - x1, y2 - y1                  # direction of the wall
     den = dx * ey - dy * ex
-    if abs(den) < 1e-12:
+    if abs(den) < 1e-12:                       # parallel: they never cross
         return False
-    wx, wy = ax - p[0], ay - p[1]
-    t = (wx * ey - wy * ex) / den
-    u = (wx * dy - wy * dx) / den
-    return tol < t < 1 - tol and -tol <= u <= 1 + tol
+    t = ((x1 - a[0]) * ey - (y1 - a[1]) * ex) / den   # where along our line
+    s = ((x1 - a[0]) * dy - (y1 - a[1]) * dx) / den   # where along the wall
+    return 1e-6 < t < 1 - 1e-6 and -1e-6 <= s <= 1 + 1e-6
 
 
-def count_walls(p, q, segs):
-    return sum(1 for sg in segs if crosses(p, q, sg))
+def walls_between(a, b):
+    return sum(1 for w in wall_lines if crosses(a, b, w))
 
 
-# ---------------------------------------------------------------- B1: noise
-def noise_map(P, ins, sources, segs):
-    out_ = []
-    for p, i_ in zip(P, ins):
-        if not i_:
-            out_.append(0.0)
-            continue
-        total = 0.0
-        for s_ in sources:
-            d = math.hypot(p[0] - s_[0], p[1] - s_[1])
-            total += (WALL_LOSS ** count_walls(p, s_, segs)) / (1.0 + (d / NOISE_FALLOFF) ** 2)
-        out_.append(min(total / NOISE_MAX, 1.0))
-    return out_
+def is_in(curve, x, y):
+    return curve.Contains(rg.Point3d(x, y, 0), rg.Plane.WorldXY, 0.001) == rg.PointContainment.Inside
 
 
-# ---------------------------------------------------------------- B2: escape (walking)
-def escape_map(P, ins, nu_, nv_, quiet_polys, segs):
-    """Dijkstra over the grid: walking distance to the nearest quiet room, around walls."""
-    n = len(P)
-    INF = float("inf")
-    dist = [INF] * n
-    heap = []
-    for i, (p, i_) in enumerate(zip(P, ins)):
-        if i_ and any(in_polygon(p[0], p[1], q) for q in quiet_polys):
-            dist[i] = 0.0
-            heapq.heappush(heap, (0.0, i))
-    steps = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
-    while heap:
-        d, i = heapq.heappop(heap)
-        if d > dist[i]:
-            continue
-        u, v = i % nu_, i // nu_
-        for du, dv in steps:
-            uu, vv = u + du, v + dv
-            if not (0 <= uu < nu_ and 0 <= vv < nv_):
-                continue
-            j = vv * nu_ + uu
-            if not ins[j] or count_walls(P[i], P[j], segs) > 0:
-                continue
-            nd = d + math.hypot(P[j][0] - P[i][0], P[j][1] - P[i][1])
-            if nd < dist[j]:
-                dist[j] = nd
-                heapq.heappush(heap, (nd, j))
-    load = []
-    for m, i_ in zip(dist, ins):
-        if not i_:
-            load.append(0.0)
-        elif m == INF:
-            load.append(1.0)          # no route to a quiet room at all
-        else:
-            load.append(min(m / ESCAPE_MAX, 1.0))
-    metres = [m if m != INF else -1.0 for m in dist]   # -1 = unreachable
-    return load, metres
+# ------------------------------------------------------------------ 0. read the inputs
+# Grasshopper sometimes hands over Rhino object ids instead of geometry.
+# rs.coerce3dpoint / rs.coercecurve accept either and give back the geometry.
+def xy(p):
+    pt = rs.coerce3dpoint(p)
+    return (pt.X, pt.Y)
 
 
-# ---------------------------------------------------------------- run
+points = [xy(p) for p in (pts or [])]
+inside = list(inside or [])
+exposure = list(exposure or [])
+glare = list(glare or [])
+n = len(points)
+
+wall_lines = []
+for c in walls or []:
+    cs = corners(rs.coercecurve(c))
+    for k in range(len(cs) - 1):
+        wall_lines.append((cs[k], cs[k + 1]))
+sources = [xy(p) for p in (noise or [])]
+quiet_rooms = [rs.coercecurve(c) for c in (quiet or [])]
+room_list = [rs.coercecurve(c) for c in (rooms or [])]
+
 noise_load, escape, escape_m, score, warnings, report = [], [], [], [], [], []
 mean_score = 0.0
-info = ""
 
-P = points_from(pts)        # accepts Point3d or Rhino object ids
-ins = [bool(b) for b in as_list(inside)]
-ex = [float(x) for x in as_list(exposure)]
-gl = [float(x) for x in as_list(glare)]
-n = len(P)
-nu_ = int(nu) if nu else 0
-nv_ = int(nv) if nv else 0
-
-if not n or not nu_ or not nv_:
-    info = "Connect pts, nu, nv, inside, exposure and glare from Person A's component 1."
-elif not (len(ins) == len(ex) == len(gl) == n and nu_ * nv_ == n):
-    info = "List lengths do not match the grid ({} pts, {} x {}, {} inside, {} exposure, {} glare).".format(
-        n, nu_, nv_, len(ins), len(ex), len(gl))
+if n == 0 or not nu or not nv:
+    info = "Connect pts, nu, nv, inside, exposure and glare from component 1."
 else:
-    wall_segs = to_segments(curves_from(walls))
-    sources = points_from(noise)
-    quiet_polys = to_polygons(curves_from(quiet))
-    room_curves = curves_from(rooms)
-    room_polys = to_polygons(room_curves)
+    nu, nv = int(nu), int(nv)
 
-    # ---- B1, B2
-    noise_load = noise_map(P, ins, sources, wall_segs)
-    escape, escape_m = escape_map(P, ins, nu_, nv_, quiet_polys, wall_segs)
+    # -------------------------------------------------------------- 1. noise
+    # Every source is equally loud. Loudness drops with distance (half as loud
+    # at HALF_DIST), and each wall in between lets only WALL_PASS of it through.
+    for i in range(n):
+        if not inside[i]:
+            noise_load.append(0.0)
+            continue
+        total = 0.0
+        for s in sources:
+            d = math.dist(points[i], s)
+            loud = 1.0 / (1.0 + (d / HALF_DIST) ** 2)
+            loud *= WALL_PASS ** walls_between(points[i], s)
+            total += loud
+        noise_load.append(min(total, 1.0))
 
-    # ---- B3: combined score
-    key = (preset or "").strip().lower()
+    # -------------------------------------------------------------- 2. escape
+    # Start at every grid point inside a quiet room (distance 0) and spread out
+    # step by step to the 8 neighbouring points, never through a wall. Always
+    # take the closest point next (Dijkstra), so each point gets its shortest walk.
+    walk = [math.inf] * n
+    queue = []
+    for i in range(n):
+        if inside[i] and any(is_in(q, *points[i]) for q in quiet_rooms):
+            walk[i] = 0.0
+            heapq.heappush(queue, (0.0, i))
+
+    neighbours = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+    while queue:
+        d, i = heapq.heappop(queue)
+        if d > walk[i]:
+            continue                            # already reached by a shorter way
+        u, v = i % nu, i // nu
+        for du, dv in neighbours:
+            uu, vv = u + du, v + dv
+            if not (0 <= uu < nu and 0 <= vv < nv):
+                continue
+            j = vv * nu + uu
+            if not inside[j] or walls_between(points[i], points[j]):
+                continue
+            step = d + math.dist(points[i], points[j])
+            if step < walk[j]:
+                walk[j] = step
+                heapq.heappush(queue, (step, j))
+
+    for i in range(n):
+        if not inside[i]:
+            escape.append(0.0)
+        elif walk[i] == math.inf:
+            escape.append(1.0)                  # no way out at all
+        else:
+            escape.append(min(walk[i] / FAR_WALK, 1.0))
+        escape_m.append(-1.0 if walk[i] == math.inf else walk[i])
+
+    # -------------------------------------------------------------- 3. score
+    key = (preset or "sliders").strip().lower()
     if key in PRESETS:
         we, wg, wn, ws = PRESETS[key]
-        wlabel = key
     else:
-        we, wg, wn, ws = (num(w_exposure, 1.0), num(w_glare, 1.0),
-                          num(w_noise, 1.0), num(w_escape, 1.0))
-        wlabel = "custom {}/{}/{}/{}".format(we, wg, wn, ws)
-    wsum = (we + wg + wn + ws) or 1.0
+        we, wg, wn, ws = (setting(w_exposure, 1), setting(w_glare, 1),
+                          setting(w_noise, 1), setting(w_escape, 1))
+        key = "sliders"
+    total_weight = (we + wg + wn + ws) or 1.0
+
     for i in range(n):
-        if not ins[i]:
+        if not inside[i]:
             score.append(0.0)
         else:
-            sc = (we * ex[i] + wg * gl[i] + wn * noise_load[i] + ws * escape[i]) / wsum
-            score.append(max(0.0, min(1.0, sc)))
+            mix = we * exposure[i] + wg * glare[i] + wn * noise_load[i] + ws * escape[i]
+            score.append(mix / total_weight)
 
-    # ---- B4: warnings = high load AND far from a quiet room
-    ws_ = num(warn_score, 0.50)
-    wd_ = num(warn_dist, 6.0)
-    warnings = [bool(ins[i] and score[i] >= ws_ and (escape_m[i] > wd_ or escape_m[i] < 0))
-                for i in range(n)]
+    # -------------------------------------------------------------- 4. warnings
+    # Overloaded AND no quiet room within reach.
+    for i in range(n):
+        far = escape_m[i] > WARN_DIST or escape_m[i] < 0
+        warnings.append(bool(inside[i] and score[i] >= WARN_SCORE and far))
 
-    # ---- B5: room report (worst first)
+    # -------------------------------------------------------------- 5. report
     rows = []
-    for r, poly in enumerate(room_polys):
-        name = room_curves[r][1] or "Room {}".format(r + 1)
-        idx = [i for i in range(n) if ins[i] and in_polygon(P[i][0], P[i][1], poly)]
-        if idx:
-            vals = [score[i] for i in idx]
-            wpct = 100.0 * sum(1 for i in idx if warnings[i]) / len(idx)
-            rows.append((sum(vals) / len(vals), max(vals), wpct, name))
+    for r, room in enumerate(room_list):
+        here = [i for i in range(n) if inside[i] and is_in(room, *points[i])]
+        if here:
+            mean = sum(score[i] for i in here) / len(here)
+            worst = max(score[i] for i in here)
+            warn = 100.0 * sum(warnings[i] for i in here) / len(here)
+            rows.append((mean, worst, warn, "Room {}".format(r + 1)))
     rows.sort(reverse=True)
-    report = ["{:<14} mean {:.2f}  max {:.2f}  warnings {:3.0f}%".format(nm[:14], mn, mx, wp)
-              for mn, mx, wp, nm in rows]
+    report = ["{}: mean {:.2f}, max {:.2f}, warnings {:.0f}%".format(name, m, w, p)
+              for m, w, p, name in rows]
 
-    inside_scores = [score[i] for i in range(n) if ins[i]]
-    mean_score = sum(inside_scores) / len(inside_scores) if inside_scores else 0.0
+    in_rooms = [score[i] for i in range(n) if inside[i]]
+    mean_score = sum(in_rooms) / len(in_rooms) if in_rooms else 0.0
 
-    # ---- B6: CSV export
-    msg = ""
-    if export and csv_path:
-        with open(csv_path, "w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["i", "x", "y", "inside", "exposure", "glare", "noise",
-                        "escape", "escape_m", "score", "warning"])
-            for i in range(n):
-                w.writerow([i, round(P[i][0], 3), round(P[i][1], 3), ins[i],
-                            round(ex[i], 4), round(gl[i], 4), round(noise_load[i], 4),
-                            round(escape[i], 4), round(escape_m[i], 2), round(score[i], 4),
-                            warnings[i]])
-        msg = " CSV saved to {}.".format(csv_path)
+    info = "{}: mean load {:.2f}, {} warning points, {} noise sources, {} quiet rooms.".format(
+        key, mean_score, sum(warnings), len(sources), len(quiet_rooms))
+    if not quiet_rooms:
+        info += " No quiet rooms: escape is 1 everywhere."
 
-    problems = []
-    if not wall_segs:
-        problems.append("no walls connected")
-    if not sources:
-        problems.append("no noise points connected")
-    if not quiet_polys:
-        problems.append("no quiet rooms connected (escape = 1 everywhere)")
-    info = "Sound & Refuge ({}): mean load {:.2f}, {} warning points, {} noise sources, {} quiet rooms.{}{}".format(
-        wlabel, mean_score, sum(warnings), len(sources), len(quiet_polys), msg,
-        (" PROBLEM: " + "; ".join(problems)) if problems else "")
+print(info)

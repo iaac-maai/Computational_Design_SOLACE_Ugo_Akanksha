@@ -101,10 +101,11 @@ Pipelines update by themselves when you edit the drawing in Rhino.
 | `w_glare` | float | Item | **Number Slider** 0–3, set to **1** |
 | `w_noise` | float | Item | **Number Slider** 0–3, set to **1** |
 | `w_escape` | float | Item | **Number Slider** 0–3, set to **1** |
+| `half_dist` | float | Item | **Number Slider** 0.5–10, set to **3** (noise is half as loud at this distance) |
+| `wall_pass` | float | Item | **Number Slider** 0–1, set to **0.40** (share of noise through one wall) |
+| `far_walk` | float | Item | **Number Slider** 5–50, set to **20** (this walk counts as escape = 1) |
 | `warn_score` | float | Item | **Number Slider** 0–1, set to **0.50** |
 | `warn_dist` | float | Item | **Number Slider** 0–20, set to **6** |
-| `csv_path` | str | Item | **Panel** with a path, for example `C:\Users\<you>\Desktop\solace.csv` |
-| `export` | bool | Item | **Button** |
 
 **Outputs:** `noise_load`, `escape`, `escape_m`, `score`, `warnings`, `report`, `mean_score`, `info`
 
@@ -177,12 +178,12 @@ Pipelines update by themselves when you edit the drawing in Rhino.
 
 | Geometry | Colour |
 |---|---|
-| `walls3d` | light grey, alpha about 80 (see-through) |
-| `rings` + `beacons` | white |
-| `contours` | dark grey |
+| `walls3d` | dark grey, alpha about 60 (see-through) |
+| `rings` + `beacons` | deep violet |
+| `contours` | white, slightly transparent |
 
 4. **Legend:** *Display → Legend*. Connect `legend_colors` → **C** and `legend_tags` → **T**.
-5. **Rhino viewport:** use the **Rendered** or **Arctic** display mode with a dark background. Grasshopper's mesh colours show in both.
+5. **Rhino viewport:** use the **Arctic** or **Rendered** display mode with a white background. Grasshopper's mesh colours show in both.
 6. **Grid:** set `spacing` to **0.5** for the final screenshots and video (smoother, and still under a second).
 
 ---
@@ -202,10 +203,10 @@ Select each set of components, press `Ctrl+G` to group it, then right-click the 
 
 | Group | Colour |
 |---|---|
-| **INPUT** (pipelines) | grey |
-| **A: LIGHT & SIGHT** (component 1) | yellow |
-| **B: SOUND & REFUGE** (component B and its sliders) | teal |
-| **VISUALS** (component 2, previews, legend) | blue |
+| **INPUT** (pipelines) | lavender grey |
+| **A: LIGHT & SIGHT** (component 1) | peach |
+| **B: SOUND & REFUGE** (component B and its sliders) | aqua |
+| **VISUALS** (component 2, previews, legend) | pink |
 
 This canvas then doubles as your **system architecture** slide.
 
@@ -213,7 +214,7 @@ This canvas then doubles as your **system architecture** slide.
 
 ## Shots for the video
 1. Top view of the **original plan heatmap**. Change `show` from 1 to 4 to show each measure, then back to 0 for the combined score.
-2. Move **`w_noise`** from 0 to 3, then set the **preset** to *Noise sensitive*: the hall and Room B turn red.
+2. Move **`w_noise`** from 0 to 3, then set the **preset** to *Noise sensitive*: the hall and Room B turn pink and magenta.
 3. Switch to the **3D landscape** and orbit slowly. The warning beacons rise from the peaks.
 4. **Before and after** side by side: the peaks shrink and the warnings drop from about 29 to 13.
 5. **Live edit:** in Rhino, drag a noise point or a wall on `SOLACE_Walls`. The heatmap updates straight away.

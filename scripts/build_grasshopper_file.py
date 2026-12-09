@@ -7,11 +7,14 @@ Run in Rhino 8 on an EMPTY file:  type ScriptEditor, open this file, press Run.
 
 It will
   1. draw the original and the improved test plans (scripts/build_test_plan.py, build_improved_plan.py)
-  2. build the full chain twice (original plan, and improved plan on the *_v2 layers):
-        Geometry Pipelines -> 1 Light & Sight -> B Sound & Refuge -> 2 Visuals
-     with ONE shared set of sliders, so both plans always use the same settings
+  2. lay out ONE simple definition, left to right, the way you would by hand:
+        5 geometry params (set to the original plan's curves and points)
+        -> 1 Light & Sight -> B Sound & Refuge -> 2 Visuals -> previews
+     each script with its own sliders next to it
   3. run the definition and write a check report to gh/build_report.txt
   4. save gh/SOLACE.gh and gh/SOLACE_test_plans.3dm
+
+To analyse another plan: right-click a geometry param > Set Multiple Curves (or Points).
 
 The script components contain the code from srcs/ at build time. After changing a
 file in srcs/, either run this builder again or paste the file into the component.
@@ -58,8 +61,7 @@ gh_plugin.LoadEditor()
 import Grasshopper as G                                   # noqa: E402
 from Grasshopper.Kernel import GH_ParameterSide, GH_ParamAccess, GH_RuntimeMessageLevel  # noqa: E402
 from Grasshopper.Kernel.Special import (GH_NumberSlider, GH_ValueList, GH_ValueListItem,  # noqa: E402
-                                        GH_Panel, GH_ButtonObject, GH_ColourSwatch, GH_Group,
-                                        GH_GeometryPipeline)
+                                        GH_Panel, GH_ColourSwatch, GH_Group)
 import RhinoCodePluginGH.Components as RC                 # noqa: E402
 
 doc = G.Kernel.GH_Document()
@@ -178,14 +180,6 @@ def swatch(nick, argb, x, y):
     return add(s, x, y, nick)
 
 
-def pipeline(layer, otype, x, y):
-    p = GH_GeometryPipeline()
-    p.LayerFilter = layer
-    p.TypeFilter = otype
-    p.Hidden = True
-    return add(p, x, y, layer.replace("SOLACE_", ""))
-
-
 def group(name, argb, objs):
     g = GH_Group()
     g.NickName = name
@@ -200,10 +194,12 @@ def group(name, argb, objs):
 A1_IN = [("rooms", "list"), ("walls", "list"), ("windows", "list"), ("spacing", "item"), ("rays", "item")]
 A1_OUT = ["pts", "nu", "nv", "inside", "exposure", "glare", "info"]
 B_IN = [("pts", "list"), ("nu", "item"), ("nv", "item"), ("inside", "list"), ("exposure", "list"),
-        ("glare", "list"), ("rooms", "list"), ("walls", "list"), ("noise", "list"), ("quiet", "list"),
+        ("glare", "list"), ("walls", "list"), ("noise", "list"), ("quiet", "list"), ("rooms", "list"),
         ("preset", "item"), ("w_exposure", "item"), ("w_glare", "item"), ("w_noise", "item"),
-        ("w_escape", "item"), ("warn_score", "item"), ("warn_dist", "item"), ("csv_path", "item"),
-        ("export", "item")]
+        ("w_escape", "item"), ("half_dist", "item"), ("wall_pass", "item"), ("far_walk", "item"),
+        ("warn_score", "item"), ("warn_dist", "item")]
+B_SETTINGS = ("preset", "w_exposure", "w_glare", "w_noise", "w_escape", "half_dist", "wall_pass",
+              "far_walk", "warn_score", "warn_dist")
 B_OUT = ["noise_load", "escape", "escape_m", "score", "warnings", "report", "mean_score", "info"]
 V_IN = [("pts", "list"), ("nu", "item"), ("nv", "item"), ("inside", "list"), ("exposure", "list"),
         ("glare", "list"), ("score", "list"), ("warnings", "list"), ("walls", "list"),
@@ -212,113 +208,140 @@ V_IN = [("pts", "list"), ("nu", "item"), ("nv", "item"), ("inside", "list"), ("e
 V_OUT = ["mesh", "landscape", "contours", "circles", "rings", "beacons", "walls3d",
          "legend_colors", "legend_tags", "info"]
 
-CURVE = Rhino.DocObjects.ObjectType.Curve
-POINT = Rhino.DocObjects.ObjectType.Point
+from Grasshopper.Kernel.Types import GH_Curve, GH_Point          # noqa: E402
+from Grasshopper.Kernel.Parameters import Param_Curve, Param_Point  # noqa: E402
+
+PINK, PEACH, AQUA, GREY, CREAM = ((150, 244, 128, 196), (150, 255, 196, 160), (150, 120, 205, 215),
+                                  (150, 200, 200, 205), (150, 225, 222, 235))
 
 
-def build_controls(x, y):
-    c = {}
-    c["spacing"] = slider("spacing", 0.25, 2.0, 0.5, 2, x, y)
-    c["rays"] = slider("rays", 8, 72, 24, 0, x, y + 30, integer=True)
-    c["preset"] = value_list("preset", [("Sliders", '"sliders"'), ("Balanced", '"balanced"'),
-                                        ("Noise sensitive", '"noise_sensitive"'),
-                                        ("Light sensitive", '"light_sensitive"'),
-                                        ("Needs refuge", '"needs_refuge"')], x, y + 90)
-    c["w_exposure"] = slider("w_exposure", 0, 3, 1, 1, x, y + 130)
-    c["w_glare"] = slider("w_glare", 0, 3, 1, 1, x, y + 160)
-    c["w_noise"] = slider("w_noise", 0, 3, 1, 1, x, y + 190)
-    c["w_escape"] = slider("w_escape", 0, 3, 1, 1, x, y + 220)
-    c["warn_score"] = slider("warn_score", 0, 1, 0.5, 2, x, y + 250)
-    c["warn_dist"] = slider("warn_dist", 0, 20, 6, 1, x, y + 280)
-    c["show"] = value_list("show", [("Sensory load", "0"), ("Visual exposure", "1"), ("Glare", "2"),
-                                    ("Noise", "3"), ("Escape distance", "4")], x, y + 340)
-    c["vmax"] = slider("vmax", 0.3, 1.0, 0.7, 2, x, y + 380)
-    c["height"] = slider("height", 0, 8, 4, 1, x, y + 410)
-    c["contour"] = slider("contour", 0, 1, 0.25, 2, x, y + 440)
-    c["csv_path"] = panel("csv_path", x, y + 490, 220, 40,
-                          os.path.join(os.path.expanduser("~"), "Desktop", "solace.csv"))
-    c["export"] = add(GH_ButtonObject(), x, y + 545, "export")
-    return c
+def referenced(param, layer, make):
+    """Fill a geometry param with the Rhino objects on a layer (like 'Set Multiple Curves')."""
+    ids = [o.Id for o in Rhino.RhinoDoc.ActiveDoc.Objects.FindByLayer(layer)]
+    for i in ids:
+        param.PersistentData.Append(make(i))
+    return len(ids)
 
 
-def build_chain(label, sfx, ctl, x0, y0):
-    objs = {"input": [], "a": [], "b": [], "v": []}
-    pr = {k: pipeline("SOLACE_%s%s" % (k, sfx), t, x0, y0 + 40 * i)
-          for i, (k, t) in enumerate([("Rooms", CURVE), ("Walls", CURVE), ("Windows", CURVE),
-                                      ("Noise", POINT), ("Quiet", CURVE)])}
-    objs["input"] += list(pr.values())
+def note_panel(text, x, y, w=300, h=70):
+    p = panel("note", x, y, w, h, text)
+    p.Properties.Colour = SD.Color.FromArgb(255, 255, 255, 255)
+    return p
 
-    a1 = script("1 Light & Sight " + label, "light_sight_1_analysis.py", A1_IN, A1_OUT, x0 + 300, y0)
+
+def note_above(text, objs, w=300, h=90):
+    """A white note panel placed just above a set of components, so it never covers them."""
+    left = min(o.Attributes.Bounds.Left for o in objs)
+    top = min(o.Attributes.Bounds.Top for o in objs)
+    return note_panel(text, left, top - h - 25, w, h)
+
+
+def build():
+    objs = {}
+
+    # ---- 0 INPUT: the plan, as five params
+    inputs = []
+    geo = {}
+    for k, (name, cls, make, layer) in enumerate([
+            ("Rooms", Param_Curve, GH_Curve, "SOLACE_Rooms"),
+            ("Walls", Param_Curve, GH_Curve, "SOLACE_Walls"),
+            ("Windows", Param_Curve, GH_Curve, "SOLACE_Windows"),
+            ("Noise", Param_Point, GH_Point, "SOLACE_Noise"),
+            ("Quiet", Param_Curve, GH_Curve, "SOLACE_Quiet")]):
+        prm = add(cls(), 0, 120 + 50 * k, name)
+        cnt = referenced(prm, layer, make)
+        note("%s: %d objects from %s" % (name, cnt, layer))
+        geo[name] = prm
+        inputs.append(prm)
+    inputs.append(note_above("0 THE PLAN\nRight-click a param > Set Multiple Curves/Points to use another plan.",
+                             list(inputs), 220, 90))
+    group("0 THE PLAN", CREAM, inputs)
+
+    # ---- 1 LIGHT & SIGHT (Person A)
+    sp = slider("spacing", 0.25, 2.0, 0.5, 2, 180, 400)
+    ry = slider("rays", 8, 72, 24, 0, 180, 430, integer=True)
+    a1 = script("1 Light & Sight", "light_sight_1_analysis.py", A1_IN, A1_OUT, 420, 120)
     a1.Hidden = True
-    wire(pr["Rooms"], inp(a1, "rooms"))
-    wire(pr["Walls"], inp(a1, "walls"))
-    wire(pr["Windows"], inp(a1, "windows"))
-    wire(ctl["spacing"], inp(a1, "spacing"))
-    wire(ctl["rays"], inp(a1, "rays"))
-    objs["a"].append(a1)
+    for nm, src in (("rooms", geo["Rooms"]), ("walls", geo["Walls"]), ("windows", geo["Windows"]),
+                    ("spacing", sp), ("rays", ry)):
+        wire(src, inp(a1, nm))
+    pa = panel("info A", 420, 330, 240, 60)
+    wire(outp(a1, "info"), pa)
+    group("1 LIGHT & SIGHT (Person A)", PEACH, [sp, ry, a1, pa, note_above(
+        "1 LIGHT & SIGHT (Ugo)\nLays a grid over the rooms. Per point: how much space you can see (exposure) "
+        "and how close bright windows are (glare).", [sp, ry, a1, pa], 300, 90)])
 
-    b = script("B Sound & Refuge " + label, "sound_refuge.py", B_IN, B_OUT, x0 + 680, y0)
+    # ---- B SOUND & REFUGE (Person B)
+    bx = 800
+    ctl = {}
+    ctl["preset"] = value_list("preset", [("Sliders", '"sliders"'), ("Balanced", '"balanced"'),
+                                          ("Noise sensitive", '"noise_sensitive"'),
+                                          ("Light sensitive", '"light_sensitive"'),
+                                          ("Needs refuge", '"needs_refuge"')], bx, 130)
+    rows = [("w_exposure", 0, 3, 1, 1), ("w_glare", 0, 3, 1, 1), ("w_noise", 0, 3, 1, 1), ("w_escape", 0, 3, 1, 1),
+            ("half_dist", 0.5, 10, 3, 1), ("wall_pass", 0, 1, 0.4, 2), ("far_walk", 5, 50, 20, 0),
+            ("warn_score", 0, 1, 0.5, 2), ("warn_dist", 0, 20, 6, 1)]
+    yy = 175
+    for k, (nm, lo, hi, val, dec) in enumerate(rows):
+        if nm in ("half_dist", "warn_score"):
+            yy += 14                                  # small gap between the three slider families
+        ctl[nm] = slider(nm, lo, hi, val, dec, bx, yy)
+        yy += 28
+    b = script("B Sound & Refuge", "sound_refuge.py", B_IN, B_OUT, bx + 300, 120)
     b.Hidden = True
-    for n in ("pts", "nu", "nv", "inside", "exposure", "glare"):
-        wire(outp(a1, n), inp(b, n))
-    wire(pr["Rooms"], inp(b, "rooms"))
-    wire(pr["Walls"], inp(b, "walls"))
-    wire(pr["Noise"], inp(b, "noise"))
-    wire(pr["Quiet"], inp(b, "quiet"))
-    for n in ("preset", "w_exposure", "w_glare", "w_noise", "w_escape", "warn_score", "warn_dist",
-              "csv_path", "export"):
-        wire(ctl[n], inp(b, n))
-    objs["b"].append(b)
+    for nm in ("pts", "nu", "nv", "inside", "exposure", "glare"):
+        wire(outp(a1, nm), inp(b, nm))
+    for nm, key in (("walls", "Walls"), ("noise", "Noise"), ("quiet", "Quiet"), ("rooms", "Rooms")):
+        wire(geo[key], inp(b, nm))
+    for nm in B_SETTINGS:
+        wire(ctl[nm], inp(b, nm))
+    pb = panel("info B", bx + 300, 560, 300, 70)
+    wire(outp(b, "info"), pb)
+    prr = panel("room report", bx + 300, 640, 300, 110)
+    wire(outp(b, "report"), prr)
+    group("B SOUND & REFUGE (Person B)", AQUA, list(ctl.values()) + [b, pb, prr, note_above(
+        "B SOUND & REFUGE (Akanksha)\nPer point: noise (walls block it) and the walk to the nearest quiet room. "
+        "Mixes all four into a score and marks warnings.\nWeights: who it is for. half_dist / wall_pass / far_walk: "
+        "how sound and walking count. warn_*: when a point is a warning.", list(ctl.values()) + [b, pb, prr], 300, 150)])
 
-    v = script("2 Visuals " + label, "light_sight_2_visuals.py", V_IN, V_OUT, x0 + 1120, y0)
-    for n in ("pts", "nu", "nv", "inside", "exposure", "glare"):
-        wire(outp(a1, n), inp(v, n))
-    for n in ("score", "warnings", "noise_load", "escape"):
-        wire(outp(b, n), inp(v, n))
-    wire(pr["Walls"], inp(v, "walls"))
-    for n in ("show", "vmax", "height", "contour"):
-        wire(ctl[n], inp(v, n))
-    for n in ("mesh", "circles", "contours", "rings", "beacons", "walls3d"):
-        outp(v, n).Hidden = True           # landscape shows itself; the rest via Custom Preview
-    objs["v"].append(v)
-
-    # display
-    cps = []
-    for k, (names, argb) in enumerate([(("walls3d",), (70, 225, 225, 230)),
-                                       (("rings", "beacons"), (255, 255, 255, 255)),
-                                       (("contours",), (255, 40, 40, 45))]):
+    # ---- 2 VISUALS
+    vx = 1500
+    show = value_list("show", [("Sensory load", "0"), ("Visual exposure", "1"), ("Glare", "2"),
+                               ("Noise", "3"), ("Escape distance", "4")], vx, 130)
+    vm = slider("vmax", 0.3, 1.0, 0.7, 2, vx, 175)
+    hg = slider("height", 0, 8, 4, 1, vx, 203)
+    ct = slider("contour", 0, 1, 0.25, 2, vx, 231)
+    v = script("2 Visuals", "light_sight_2_visuals.py", V_IN, V_OUT, vx + 280, 120)
+    for nm in ("pts", "nu", "nv", "inside", "exposure", "glare"):
+        wire(outp(a1, nm), inp(v, nm))
+    for nm in ("score", "warnings", "noise_load", "escape"):
+        wire(outp(b, nm), inp(v, nm))
+    wire(geo["Walls"], inp(v, "walls"))
+    for nm, src in (("show", show), ("vmax", vm), ("height", hg), ("contour", ct)):
+        wire(src, inp(v, nm))
+    for nm in ("mesh", "circles", "contours", "rings", "beacons", "walls3d"):
+        outp(v, nm).Hidden = True
+    pv = panel("info visuals", vx + 280, 440, 260, 60)
+    wire(outp(v, "info"), pv)
+    vis = [show, vm, hg, ct, v, pv]
+    for k, (names, argb) in enumerate([(("walls3d",), (60, 40, 40, 60)),
+                                       (("rings", "beacons"), (255, 81, 87, 214)),
+                                       (("contours",), (200, 255, 255, 255))]):
         cp = from_server("Custom Preview")
-        add(cp, x0 + 1560, y0 + 80 * k, "preview " + names[0])
-        for n in names:
-            wire(outp(v, n), cp.Params.Input[0])
-        sw = swatch("colour " + names[0], argb, x0 + 1440, y0 + 80 * k + 25)
+        add(cp, vx + 600, 140 + 70 * k, "preview " + names[0])
+        for nm in names:
+            wire(outp(v, nm), cp.Params.Input[0])
+        sw = swatch("colour " + names[0], argb, vx + 520, 165 + 70 * k)
         wire(sw, cp.Params.Input[1])
-        cps += [cp, sw]
+        vis += [cp, sw]
     lg = from_server("Legend")
-    add(lg, x0 + 1560, y0 + 260, "legend")
+    add(lg, vx + 600, 360, "legend")
     wire(outp(v, "legend_colors"), lg.Params.Input[0])
     wire(outp(v, "legend_tags"), lg.Params.Input[1])
-    objs["v"] += cps + [lg]
-
-    # read-outs
-    pa = panel("info A " + label, x0 + 300, y0 + 230, 260, 60)
-    wire(outp(a1, "info"), pa)
-    pb = panel("info B " + label, x0 + 680, y0 + 460, 320, 70)
-    wire(outp(b, "info"), pb)
-    pr_ = panel("report " + label, x0 + 680, y0 + 540, 320, 110)
-    wire(outp(b, "report"), pr_)
-    pm = panel("mean load " + label, x0 + 680, y0 + 660, 140, 30)
-    wire(outp(b, "mean_score"), pm)
-    pv = panel("info visuals " + label, x0 + 1120, y0 + 360, 280, 60)
-    wire(outp(v, "info"), pv)
-    objs["a"].append(pa)
-    objs["b"] += [pb, pr_, pm]
-    objs["v"].append(pv)
-
-    group("INPUT %s: SOLACE%s layers" % (label, sfx), (150, 200, 200, 200), objs["input"])
-    group("A: LIGHT & SIGHT (%s)" % label, (150, 250, 222, 80), objs["a"])
-    group("B: SOUND & REFUGE (%s)" % label, (150, 38, 166, 176), objs["b"])
-    group("VISUALS (%s)" % label, (150, 90, 120, 220), objs["v"])
+    vis.append(lg)
+    group("2 VISUALS", PINK, vis + [note_above(
+        "2 VISUALS\nTurns the numbers into the coloured map, 3D landscape, contours and warning beacons. "
+        "show: which measure. vmax: score at full colour.", vis, 300, 90)])
     return {"a1": a1, "b": b, "v": v}
 
 
@@ -335,53 +358,25 @@ def check(name, comp):
 # --------------------------------------------------------------------------- run
 try:
     build_plans()
-    ctl = build_controls(-340, 0)
-    sett = group("SETTINGS (shared by both plans)", (150, 120, 120, 120), list(ctl.values()))
-    chains = {"ORIGINAL": build_chain("ORIGINAL", "", ctl, 0, 0),
-              "IMPROVED": build_chain("IMPROVED", "_v2", ctl, 0, 1000)}
-
+    ch = build()
     G.Instances.DocumentServer.AddDocument(doc)
     doc.Enabled = True
     doc.NewSolution(True)
 
     note("\n=== solution check (inside Rhino %s)" % Rhino.RhinoApp.Version)
-    for label, ch in chains.items():
-        note("-- " + label)
-        for key in ("a1", "b", "v"):
-            comp = ch[key]
-            check(comp.NickName, comp)
-            outs = [p.NickName for p in comp.Params.Output]
-            note("   %s outputs: %s" % (comp.NickName, ", ".join(outs)))
-            if "info" in outs:
-                note("   %s info: %s" % (comp.NickName, " | ".join(values(outp(comp, "info")))))
-        if DIAG:
-            a1, bb = ch["a1"], ch["b"]
-            for p in a1.Params.Output:
-                d = list(p.VolatileData.AllData(True))
-                note("   DIAG a1.%s access=%s items=%d first=%s" % (
-                    p.NickName, p.Access, len(d), (d[0].GetType().Name + ":" + d[0].ToString()[:60]) if d else None))
-            for p in bb.Params.Input:
-                note("   DIAG b.%s access=%s sources=%d" % (p.NickName, p.Access, p.SourceCount))
-            th = bb.Params.Input[0].TypeHints
-            note("   DIAG typehints members: " + ", ".join(m for m in dir(th) if not m.startswith("_")))
-            try:
-                note("   DIAG typehints items: " + ", ".join(str(h) for h in th)[:600])
-            except Exception as e:
-                note("   DIAG typehints not iterable: %s" % e)
-        note("   mean load: %s" % values(outp(ch["b"], "mean_score")))
-        note("   warnings: %d" % sum(1 for x in values(outp(ch["b"], "warnings")) if x == "True"))
-        note("   report:\n      " + "\n      ".join(values(outp(ch["b"], "report"))))
-        note("   landscape: %s" % values(outp(ch["v"], "landscape"))[:1])
-        note("   contours: %d, rings: %d, walls3d: %d" % (
-            len(values(outp(ch["v"], "contours"))), len(values(outp(ch["v"], "rings"))),
-            len(values(outp(ch["v"], "walls3d")))))
+    for key in ("a1", "b", "v"):
+        comp = ch[key]
+        check(comp.NickName, comp)
+        note("   %s info: %s" % (comp.NickName, " | ".join(values(outp(comp, "info")))))
+    note("   mean load: %s" % values(outp(ch["b"], "mean_score")))
+    note("   warnings: %d" % sum(1 for x in values(outp(ch["b"], "warnings")) if x == "True"))
+    note("   report:\n      " + "\n      ".join(values(outp(ch["b"], "report"))))
+    note("   objects on canvas: %d" % doc.ObjectCount)
 
     io = G.Kernel.GH_DocumentIO(doc)
-    ok = io.SaveQuiet(OUT_GH)
-    note("\nsaved %s: %s" % (OUT_GH, ok))
+    note("\nsaved %s: %s" % (OUT_GH, io.SaveQuiet(OUT_GH)))
     opts = Rhino.FileIO.FileWriteOptions()
-    ok3 = Rhino.RhinoDoc.ActiveDoc.WriteFile(OUT_3DM, opts)
-    note("saved %s: %s" % (OUT_3DM, ok3))
+    note("saved %s: %s" % (OUT_3DM, Rhino.RhinoDoc.ActiveDoc.WriteFile(OUT_3DM, opts)))
 except Exception:
     note("BUILD FAILED\n" + traceback.format_exc())
 

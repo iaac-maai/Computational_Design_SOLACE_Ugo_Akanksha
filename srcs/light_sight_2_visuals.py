@@ -16,9 +16,9 @@ INPUTS   pts         Point3d  List   from component 1
          noise_load  float    List   from Person B, so 'show' can display it
          escape      float    List   from Person B, so 'show' can display it
          show        int      Item   Value List: 0 score, 1 exposure, 2 glare, 3 noise, 4 escape
-         vmax        float    Item   value shown as full red (default 0.7). Keep it FIXED
+         vmax        float    Item   value shown as full magenta (default 0.7). Keep it FIXED
                                      when comparing plans, so the colours mean the same thing
-         height      float    Item   landscape height in metres at full red (default 4)
+         height      float    Item   landscape height in metres at full magenta (default 4)
          contour     float    Item   contour line spacing in metres (default 0.25, 0 = none)
 OUTPUTS  mesh, landscape, contours, circles, rings, beacons, walls3d,
          legend_colors, legend_tags, info
@@ -49,12 +49,12 @@ def opt(name, default):
     return v
 
 
-# 5-stop scale: deep blue (calm) -> teal -> yellow -> orange -> red (overload)
-STOPS = [(0.00, (32, 64, 170)),
-         (0.25, (38, 166, 176)),
-         (0.50, (250, 222, 80)),
-         (0.75, (245, 135, 45)),
-         (1.00, (215, 35, 45))]
+# 5-stop iridescent scale: periwinkle (calm) -> aqua -> peach -> pink -> magenta (overload)
+STOPS = [(0.00, (98, 104, 222)),
+         (0.25, (120, 205, 215)),
+         (0.50, (255, 196, 160)),
+         (0.75, (244, 128, 196)),
+         (1.00, (214, 40, 128))]
 
 
 def gradient(v, top=1.0):
@@ -157,7 +157,7 @@ else:
         mesh = rg.Mesh()
         landscape = rg.Mesh()
         for i, p in enumerate(pts):
-            c = gradient(sc[i], top) if inside[i] else sd.Color.FromArgb(40, 40, 40)
+            c = gradient(sc[i], top) if inside[i] else sd.Color.FromArgb(215, 214, 222)
             z = min(sc[i] / top, 1.0) * H if (inside[i] and top > 0) else 0.0
             mesh.Vertices.Add(p.X, p.Y, 0.0)
             landscape.Vertices.Add(p.X, p.Y, z)

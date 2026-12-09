@@ -111,13 +111,13 @@ def isovist_area(px, py, segs, directions):
 
 
 def gradient(v):
-    """blue (0) -> yellow (0.5) -> red (1)"""
-    v = max(0.0, min(1.0, v))
-    if v < 0.5:
-        f = v / 0.5
-        return sd.Color.FromArgb(int(255 * f), int(255 * f), int(255 * (1 - f)))
-    f = (v - 0.5) / 0.5
-    return sd.Color.FromArgb(255, int(255 * (1 - f)), 0)
+    """periwinkle (0) -> aqua -> peach -> pink -> magenta (1)"""
+    stops = [(98, 104, 222), (120, 205, 215), (255, 196, 160), (244, 128, 196), (214, 40, 128)]
+    v = max(0.0, min(1.0, v)) * 4
+    k = min(int(v), 3)
+    f = v - k
+    a, b = stops[k], stops[k + 1]
+    return sd.Color.FromArgb(*[int(a[c] + (b[c] - a[c]) * f) for c in range(3)])
 
 
 # ---------------------------------------------------------------- A1: grid
