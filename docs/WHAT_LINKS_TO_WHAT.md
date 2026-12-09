@@ -4,7 +4,7 @@
 
 ```
  0 THE PLAN          1 LIGHT & SIGHT         B SOUND & REFUGE          2 VISUALS
- (5 params)          (Ugo)                   (Akanksha)                (both)
+ (reads 5 layers)    (Ugo)                   (Akanksha)                (both)
 
  Rooms   ──┬──────►  rooms                    rooms  (room report)
  Walls   ──┼──────►  walls  ───────────────►  walls  ───────────────►  walls
@@ -22,9 +22,11 @@
                                                                              contours, beacons, legend
 ```
 
-## 0 THE PLAN: five geometry params
+## 0 THE PLAN: read from the five layers
 
-| Param | What is in it | Goes to | Why |
+One script component (`srcs/solace_layers.py`) with no inputs. It collects everything on the five `SOLACE_` layers by name, creates the layers if they are missing, and runs again by itself whenever something on those layers is drawn, moved or deleted. Its `info` panel says what it found.
+
+| Output | What is in it | Goes to | Why |
 |---|---|---|---|
 | Rooms | closed outline of each room | 1 rooms, B rooms | 1 puts grid points only inside rooms. B uses them for the per-room report. |
 | Walls | wall lines, with gaps for doors | 1, B, 2 | 1: walls stop the sight lines. B: walls block noise and you have to walk around them. 2: draws the walls in 3D. |
@@ -32,7 +34,7 @@
 | Noise | a point on each loud thing | B | Where the noise comes from. |
 | Quiet | outline of each quiet room | B | Where the escape walk ends. |
 
-To use another plan: right-click a param > **Set Multiple Curves** (or **Set Multiple Points** for Noise) and pick the new objects. The test file also has the improved plan on the `*_v2` layers, 20 m to the right, so you can compare by picking those.
+To use another plan: draw it on the `SOLACE_` layers; nothing to pick. The test file also has the improved plan on the `*_v2` layers, 20 m to the right: move those objects onto the `SOLACE_` layers (or rename the layers) to analyse it.
 
 ## 1 LIGHT & SIGHT
 
@@ -55,7 +57,7 @@ It gets the **6 grid outputs from 1**. B needs the same points so its numbers li
 
 | Control | Default | What it changes |
 |---|---|---|
-| preset | Sliders | Balanced / Noise sensitive / Light sensitive / Needs refuge. A preset overrides the 4 weights. Choose "Sliders" to set the weights yourself. |
+| who it is for | 1 | 0 own weights, 1 balanced, 2 noise sensitive, 3 light sensitive, 4 needs refuge. 1–4 override the 4 weights; choose 0 to set the weights yourself. (A number slider rather than a dropdown, so it can sit in the Remote Control Panel.) |
 | w_exposure, w_glare, w_noise, w_escape | 1 | How much each measure counts in the score. 0 means ignore it. |
 | half_dist | 3 m | Noise is half as loud at this distance. Bigger means noise carries further. |
 | wall_pass | 0.4 | Share of noise that gets through one wall. 0 means walls block all of it. |
@@ -77,7 +79,7 @@ It gets the grid from 1 and the results from B, because it colours the grid by t
 
 | Control | What it does |
 |---|---|
-| show | Which measure to colour by: score, exposure, glare, noise or escape. |
+| show | Which measure to colour by: 0 score, 1 exposure, 2 glare, 3 noise, 4 escape. |
 | vmax | The score that gets full magenta. It is fixed so two plans use the same colours. |
 | height | How tall the 3D landscape is. |
 | contour | Spacing of the contour lines. |
@@ -97,3 +99,7 @@ Every measure runs from 0 (calm) to 1 (too much).
 - **score** is the weighted average of the four measures.
 - A **warning** is "overloaded AND nowhere quiet nearby".
 - Test plan with the default settings: mean load 0.31 and 29 warning points. The improved plan gives 0.25 and 13.
+
+## The Remote Control Panel
+
+Four settings are also published to Grasshopper's **Remote Control Panel** (group "SOLACE"), so they can be changed from a Rhino side panel without the canvas: who it is for, w_noise, warn_dist and show. Type `SolacePanel` in Rhino (after running `scripts/install_solace.py`) to open it.

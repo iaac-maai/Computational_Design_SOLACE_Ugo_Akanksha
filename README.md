@@ -109,26 +109,23 @@ beacons = warnings.*
 
 ## Quick start
 
-You need **Rhino 8** (Grasshopper's Python 3 Script component).
+You need **Rhino 8**. Nothing to install from a store and no plugin: SOLACE is a few
+Python scripts that Rhino runs.
 
-1. Open `gh/SOLACE_test_plans.3dm` in Rhino.
-2. Type `Grasshopper` and open `gh/SOLACE.gh`.
-3. The canvas reads left to right: **0 The plan** (five geometry params) → **1 Light & Sight**
-   → **B Sound & Refuge** → **2 Visuals**. Each part has its own sliders next to it.
-4. To analyse the improved plan (or your own), right-click each geometry param >
-   **Set Multiple Curves / Points** and pick the new objects.
+### Install in 2 minutes (once)
 
-What every wire and slider does, and why: **[docs/WHAT_LINKS_TO_WHAT.md](docs/WHAT_LINKS_TO_WHAT.md)**.
+1. Download this repository and keep the folder somewhere it will stay.
+2. In Rhino type `_-RunPythonScript` and pick `scripts/install_solace.py`.
+3. A small **SOLACE toolbar** appears with two buttons, **SOLACE** and **SOLACE Panel**
+   (drag it wherever you like). The same two commands can also be typed: `SOLACE` and
+   `SolacePanel`.
 
-To rebuild everything from scratch (both plans and the whole Grasshopper file), run
-`scripts/build_grasshopper_file.py` in Rhino with `_-RunPythonScript`.
+(If you moved the folder, run the installer again.)
 
-To build it by hand, component by component, follow
-**[docs/GRASSHOPPER_SETUP.md](docs/GRASSHOPPER_SETUP.md)**.
+### How to use it
 
-### Using your own floor plan
-
-Draw on these layers (names must match, closed polylines where it says so):
+**1. Draw your plan.** Click **SOLACE** in an empty file: it creates the five layers below.
+Draw on them, in metres.
 
 | Layer | What to draw |
 |---|---|
@@ -136,10 +133,51 @@ Draw on these layers (names must match, closed polylines where it says so):
 | `SOLACE_Walls` | wall centre lines; leave gaps for doors |
 | `SOLACE_Windows` | a line along each window |
 | `SOLACE_Noise` | a point at each noise source (plant room, street, café…) |
-| `SOLACE_Quiet` | one closed polyline per quiet / refuge room |
+| `SOLACE_Quiet` | one closed polyline per quiet room |
 
-Then set the five geometry params in the Grasshopper file to your objects. The units are
-metres.
+**2. Click SOLACE again.** The **SOLACE window** opens. It says what it found on the layers,
+and has three dropdowns: **Who is it for?** (Balanced, Noise sensitive, Light sensitive, Needs
+refuge), **Show** (sensory load, exposure, glare, noise, walk to a quiet room) and **View**
+(flat map or 3D landscape). Press **Run**. SOLACE draws on the **SOLACE results** layer:
+
+- **Map**: the coloured sensory map
+- **Warnings**: violet circles where it is busy *and* far from a quiet room
+- **Room scores**: each room's mean load
+- **3D landscape**: the same map raised in 3D
+
+and the window shows the mean load, the number of warning spots and every room, worst first.
+After the first run, changing a dropdown redraws straight away.
+
+**3. Change the plan and press Run again.** The old result is replaced, so you can try
+a design move and compare. `Ctrl+Z` undoes a run.
+
+### Live sliders (optional)
+
+Click **SOLACE Panel**, **Live sliders...** in the window, or right-click SOLACE. It opens `gh/SOLACE.gh` in the background and shows the
+**Remote Control Panel** with four settings: who it is for, noise weight, how far is too far
+from a quiet room, and what to show. The map updates as you drag a slider *or* edit the
+drawing; there is nothing to connect. Type `Grasshopper` to see the full canvas.
+
+### Try it on the test plan
+
+Open `gh/SOLACE_test_plans.3dm` and type `SOLACE`. The original plan is on the `SOLACE_`
+layers; an improved version is on the `SOLACE_*_v2` layers. To analyse the improved one,
+delete the objects on the `SOLACE_` layers and move the `_v2` objects onto them
+(or rename the layers).
+
+### The Grasshopper file
+
+The canvas reads left to right: **0 The plan** (reads the five layers by name, and updates
+when you draw) → **1 Light & Sight** → **B Sound & Refuge** → **2 Visuals**. Each part has
+its own sliders next to it. What every wire and slider does, and why:
+**[docs/WHAT_LINKS_TO_WHAT.md](docs/WHAT_LINKS_TO_WHAT.md)**.
+
+The `SOLACE` command and the Grasshopper file run the same three scripts in `srcs/`, so
+they give the same numbers.
+
+To rebuild everything from scratch (both plans and the whole Grasshopper file), run
+`scripts/build_grasshopper_file.py` in Rhino with `_-RunPythonScript`. To build it by hand,
+component by component, follow **[docs/GRASSHOPPER_SETUP.md](docs/GRASSHOPPER_SETUP.md)**.
 
 ## Results on the test plans
 
@@ -167,11 +205,17 @@ gh/
   SOLACE_test_plans.3dm      the two test plans on SOLACE_* layers
   SOLACE_GH File.gh          first version (hand-referenced curves)
 srcs/
+  solace_layers.py           component 0: reads the plan from the five SOLACE_ layers, live
   light_sight_1_analysis.py  component 1: grid, exposure, glare
   sound_refuge.py            component B: noise, escape, score, warnings, report
   light_sight_2_visuals.py   component 2: heatmap, 3D landscape, contours, warnings, legend
   light_sight.py             components 1 + 2 in one script (early version)
+rhino/
+  SOLACE.rui                 the SOLACE toolbar (installed by install_solace.py)
 scripts/
+  install_solace.py          run once: adds the SOLACE toolbar and the SOLACE / SolacePanel commands
+  solace.py                  the SOLACE command: layers -> map, warnings, room scores
+  solace_panel.py            the SolacePanel command: SOLACE.gh with sliders in the Remote Control Panel
   build_test_plan.py         draws the original test plan
   build_improved_plan.py     draws the improved plan (+20 m in x, *_v2 layers)
   build_grasshopper_file.py  builds SOLACE.gh and SOLACE_test_plans.3dm from scratch

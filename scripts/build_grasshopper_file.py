@@ -14,7 +14,7 @@ It will
   3. run the definition and write a check report to gh/build_report.txt
   4. save gh/SOLACE.gh and gh/SOLACE_test_plans.3dm
 
-To analyse another plan: right-click a geometry param > Set Multiple Curves (or Points).
+The plan is read from the SOLACE_ layers by name: draw on them and the file updates.
 
 The script components contain the code from srcs/ at build time. After changing a
 file in srcs/, either run this builder again or paste the file into the component.
@@ -191,6 +191,7 @@ def group(name, argb, objs):
 
 
 # --------------------------------------------------------------------------- definition
+L_OUT = ["rooms", "walls", "windows", "noise", "quiet", "info"]
 A1_IN = [("rooms", "list"), ("walls", "list"), ("windows", "list"), ("spacing", "item"), ("rays", "item")]
 A1_OUT = ["pts", "nu", "nv", "inside", "exposure", "glare", "info"]
 B_IN = [("pts", "list"), ("nu", "item"), ("nv", "item"), ("inside", "list"), ("exposure", "list"),
@@ -239,23 +240,15 @@ def note_above(text, objs, w=300, h=90):
 def build():
     objs = {}
 
-    # ---- 0 INPUT: the plan, as five params
-    inputs = []
-    geo = {}
-    for k, (name, cls, make, layer) in enumerate([
-            ("Rooms", Param_Curve, GH_Curve, "SOLACE_Rooms"),
-            ("Walls", Param_Curve, GH_Curve, "SOLACE_Walls"),
-            ("Windows", Param_Curve, GH_Curve, "SOLACE_Windows"),
-            ("Noise", Param_Point, GH_Point, "SOLACE_Noise"),
-            ("Quiet", Param_Curve, GH_Curve, "SOLACE_Quiet")]):
-        prm = add(cls(), 0, 120 + 50 * k, name)
-        cnt = referenced(prm, layer, make)
-        note("%s: %d objects from %s" % (name, cnt, layer))
-        geo[name] = prm
-        inputs.append(prm)
-    inputs.append(note_above("0 THE PLAN\nRight-click a param > Set Multiple Curves/Points to use another plan.",
-                             list(inputs), 220, 90))
-    group("0 THE PLAN", CREAM, inputs)
+    # ---- 0 INPUT: the plan, read from the five SOLACE layers by name (updates when you draw)
+    lay = script("0 The plan", "solace_layers.py", [], L_OUT, 0, 140)
+    geo = {"Rooms": outp(lay, "rooms"), "Walls": outp(lay, "walls"), "Windows": outp(lay, "windows"),
+           "Noise": outp(lay, "noise"), "Quiet": outp(lay, "quiet")}
+    pl = panel("plan found", 0, 330, 220, 60)
+    wire(outp(lay, "info"), pl)
+    group("0 THE PLAN", CREAM, [lay, pl, note_above(
+        "0 THE PLAN\nReads everything on the SOLACE_ layers (Rooms, Walls, Windows, Noise, Quiet). "
+        "Draw or edit there and SOLACE updates.", [lay, pl], 220, 110)])
 
     # ---- 1 LIGHT & SIGHT (Person A)
     sp = slider("spacing", 0.25, 2.0, 0.5, 2, 180, 400)
@@ -274,10 +267,7 @@ def build():
     # ---- B SOUND & REFUGE (Person B)
     bx = 800
     ctl = {}
-    ctl["preset"] = value_list("preset", [("Sliders", '"sliders"'), ("Balanced", '"balanced"'),
-                                          ("Noise sensitive", '"noise_sensitive"'),
-                                          ("Light sensitive", '"light_sensitive"'),
-                                          ("Needs refuge", '"needs_refuge"')], bx, 130)
+    ctl["preset"] = slider("who it is for", 0, 4, 1, 0, bx, 130, integer=True)
     rows = [("w_exposure", 0, 3, 1, 1), ("w_glare", 0, 3, 1, 1), ("w_noise", 0, 3, 1, 1), ("w_escape", 0, 3, 1, 1),
             ("half_dist", 0.5, 10, 3, 1), ("wall_pass", 0, 1, 0.4, 2), ("far_walk", 5, 50, 20, 0),
             ("warn_score", 0, 1, 0.5, 2), ("warn_dist", 0, 20, 6, 1)]
@@ -301,13 +291,13 @@ def build():
     wire(outp(b, "report"), prr)
     group("B SOUND & REFUGE (Person B)", AQUA, list(ctl.values()) + [b, pb, prr, note_above(
         "B SOUND & REFUGE (Akanksha)\nPer point: noise (walls block it) and the walk to the nearest quiet room. "
-        "Mixes all four into a score and marks warnings.\nWeights: who it is for. half_dist / wall_pass / far_walk: "
+        "Mixes all four into a score and marks warnings.\nwho it is for: 0 own weights, 1 balanced, "
+        "2 noise sensitive, 3 light sensitive, 4 needs refuge.\nWeights: used when who = 0. half_dist / wall_pass / far_walk: "
         "how sound and walking count. warn_*: when a point is a warning.", list(ctl.values()) + [b, pb, prr], 300, 150)])
 
     # ---- 2 VISUALS
     vx = 1500
-    show = value_list("show", [("Sensory load", "0"), ("Visual exposure", "1"), ("Glare", "2"),
-                               ("Noise", "3"), ("Escape distance", "4")], vx, 130)
+    show = slider("show", 0, 4, 0, 0, vx, 130, integer=True)
     vm = slider("vmax", 0.3, 1.0, 0.7, 2, vx, 175)
     hg = slider("height", 0, 8, 4, 1, vx, 203)
     ct = slider("contour", 0, 1, 0.25, 2, vx, 231)
@@ -341,8 +331,26 @@ def build():
     vis.append(lg)
     group("2 VISUALS", PINK, vis + [note_above(
         "2 VISUALS\nTurns the numbers into the coloured map, 3D landscape, contours and warning beacons. "
-        "show: which measure. vmax: score at full colour.", vis, 300, 90)])
-    return {"a1": a1, "b": b, "v": v}
+        "show: 0 load, 1 exposure, 2 glare, 3 noise, 4 walk to quiet. vmax: score at full colour.", vis, 300, 90)])
+    publish_panel(ctl, show)
+    return {"a1": a1, "b": b, "v": v, "lay": lay}
+
+
+def publish_panel(ctl, show):
+    """Put the everyday settings in Grasshopper's Remote Control Panel (a Rhino side panel)."""
+    from Grasshopper.GUI.RemotePanel import RcpGroup, RcpLabelItem
+    g = RcpGroup()
+    g.Name = "SOLACE"
+    g.Colour = SD.Color.FromArgb(255, 98, 104, 222)
+    for label, obj in (("Who it is for: 0 own weights, 1 balanced, 2 noise sensitive, 3 light sensitive, "
+                        "4 needs refuge", ctl["preset"]),
+                       ("Noise weight (used when who = 0)", ctl["w_noise"]),
+                       ("A quiet room is too far beyond (m)", ctl["warn_dist"]),
+                       ("Show: 0 load, 1 exposure, 2 glare, 3 noise, 4 walk to quiet", show)):
+        g.AddItem(RcpLabelItem(label))
+        g.AddItem(obj.PublishRcpItem())
+    doc.RemotePanelLayout.Add(g)
+    doc.RemotePanelLayout.OnLayoutChanged()
 
 
 def values(param):
@@ -368,6 +376,8 @@ try:
         comp = ch[key]
         check(comp.NickName, comp)
         note("   %s info: %s" % (comp.NickName, " | ".join(values(outp(comp, "info")))))
+    note("   plan: %s" % " | ".join(values(outp(ch["lay"], "info"))))
+    note("   remote panel groups: %d" % doc.RemotePanelLayout.Count)
     note("   mean load: %s" % values(outp(ch["b"], "mean_score")))
     note("   warnings: %d" % sum(1 for x in values(outp(ch["b"], "warnings")) if x == "True"))
     note("   report:\n      " + "\n      ".join(values(outp(ch["b"], "report"))))

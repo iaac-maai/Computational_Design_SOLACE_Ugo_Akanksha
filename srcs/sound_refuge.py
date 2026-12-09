@@ -17,7 +17,9 @@ Inputs
     quiet        Curve  List  SOLACE_Quiet: outline of each quiet room
     rooms        Curve  List  SOLACE_Rooms: only used for the room report
     preset       str    Item  balanced / noise_sensitive / light_sensitive /
-                              needs_refuge, or "sliders" to use the four weights
+                              needs_refuge, or "sliders" to use the four weights.
+                              A number works too: 0 sliders, 1 balanced,
+                              2 noise_sensitive, 3 light_sensitive, 4 needs_refuge
     w_exposure, w_glare,      how much each measure counts in the score (0 to 3)
     w_noise, w_escape
     half_dist    float  Item  noise is half as loud at this distance, in m   (3)
@@ -52,6 +54,8 @@ PRESETS = {
     "light_sensitive":  (1.5,      3.0,   0.5,   1.0),
     "needs_refuge":     (0.5,      0.5,   1.0,   3.0),
 }
+# the same choices as numbers, for a 0-4 "who it is for" slider
+PROFILES = ["sliders", "balanced", "noise_sensitive", "light_sensitive", "needs_refuge"]
 
 
 def setting(value, default):
@@ -181,7 +185,12 @@ else:
         escape_m.append(-1.0 if walk[i] == math.inf else walk[i])
 
     # -------------------------------------------------------------- 3. score
-    key = (preset or "sliders").strip().lower()
+    if isinstance(preset, (int, float)) and not isinstance(preset, bool):
+        # a 0-4 slider (the Remote Control Panel can't show a dropdown)
+        k = int(round(preset))
+        key = PROFILES[k] if 0 <= k < len(PROFILES) else "sliders"
+    else:
+        key = str(preset or "sliders").strip().lower()
     if key in PRESETS:
         we, wg, wn, ws = PRESETS[key]
     else:
