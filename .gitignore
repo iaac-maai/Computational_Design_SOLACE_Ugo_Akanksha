@@ -4,3 +4,7 @@
 *.ghbak
 gh/build_report.txt
 __pycache__/
+
+# plugin build output (the release .yak is copied to dist/)
+plugin/build/
+plugin/make_project_report.txt

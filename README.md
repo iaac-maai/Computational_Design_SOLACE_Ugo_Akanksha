@@ -64,7 +64,7 @@ SOLACE puts a grid of points over the plan and scores every point on four measur
 | `light_sensitive` | 1.5 | 3 | 0.5 | 1 |
 | `needs_refuge` | 0.5 | 0.5 | 1 | 3 |
 
-Or leave the preset empty and use the four weight sliders.
+Or set **who it is for** to 0 and use the four weight sliders.
 
 **Warning** = a point where score ≥ 0.50 **and** the nearest quiet room is more than
 6 m away. These are the places where someone who is overloaded has nowhere close to go.
@@ -75,24 +75,30 @@ Or leave the preset empty and use the four weight sliders.
 
 ## System architecture
 
-Three Python 3 Script components in a chain, fed from Rhino layers:
+SOLACE is a **Rhino 8 plugin**. All the analysis lives in one Python library, `solace`
+([plugin/libraries/solace](plugin/libraries/solace)). The Grasshopper components and the SOLACE
+command are thin front ends that call it, so they always give the same numbers.
 
 ```
-Rhino layers                      Grasshopper
-------------                      -----------
-SOLACE_Rooms   ─┐
-SOLACE_Walls   ─┼─► [1] Light & Sight ──pts, nu, nv, inside,──► [B] Sound & Refuge ──score, warnings,──► [2] Visuals ──► heatmap mesh
-SOLACE_Windows ─┘     analysis           exposure, glare            noise, escape,       noise, escape          3D landscape
-SOLACE_Noise   ───────────────────────────────────────────►         report                                     contours
-SOLACE_Quiet   ───────────────────────────────────────────►                                                    warning rings + beacons
-                                                                                                                3D walls, legend
+Rhino layers            solace library                                       front ends
+------------            --------------                                       ----------
+SOLACE_Rooms   ─┐                                                           SOLACE command (window)
+SOLACE_Walls   ─┤  plan.py ──► light.py ──grid──► sound.py ──result──► visuals.py   Grasshopper components:
+SOLACE_Windows ─┤  read the    grid, exposure,    noise, walk to a     map, 3D,      SOLACE Plan, Light & Sight,
+SOLACE_Noise   ─┤  five layers glare (Ugo)        quiet room, score,   contours,     Sound & Refuge, Visuals
+SOLACE_Quiet   ─┘                                 warnings (Akanksha)  warnings     SolacePanel (live sliders)
 ```
 
-| Component | File | Inputs | Outputs |
-|---|---|---|---|
-| **1 Light & Sight** | `srcs/light_sight_1_analysis.py` | rooms, walls, windows, spacing, rays | pts, nu, nv, inside, exposure, glare, info |
-| **B Sound & Refuge** | `srcs/sound_refuge.py` | the 6 above + rooms, walls, noise, quiet, preset, 4 weights, half_dist, wall_pass, far_walk, warn_score, warn_dist | noise_load, escape, escape_m, score, warnings, report, mean_score, info |
-| **2 Visuals** | `srcs/light_sight_2_visuals.py` | pts, nu, nv, inside, exposure, glare, score, warnings (+ optional walls, noise_load, escape, show, vmax, height, contour) | mesh, landscape, contours, circles, rings, beacons, walls3d, legend_colors, legend_tags, info |
+| Module | What it does | Main function |
+|---|---|---|
+| `plan.py` | reads the five `SOLACE_` layers by name; reruns Grasshopper when they change | `read_plan()`, `watch(component)` |
+| `light.py` | grid over the rooms, visual exposure (24-ray isovist), glare | `light_and_sight(rooms, walls, windows, spacing, rays)` → `Grid` |
+| `sound.py` | noise through walls, shortest walk to a quiet room, weighted score, warnings, room report | `sound_and_refuge(grid, walls, noise, quiet, rooms, who, ...)` → `Result` |
+| `visuals.py` | coloured mesh, 3D landscape, contours, warning circles/beacons, legend | `make_visuals(result, walls, show, ...)` |
+| `app.py` | the SOLACE window and drawing the result in Rhino | `open_window()`, `run()` |
+
+In Grasshopper two wires carry everything: **grid** (Light & Sight → Sound & Refuge) and
+**result** (Sound & Refuge → Visuals), instead of the earlier six-list bundle.
 
 **Data contract** (shared by all three components, so they can be developed separately):
 
@@ -109,18 +115,16 @@ beacons = warnings.*
 
 ## Quick start
 
-You need **Rhino 8**. Nothing to install from a store and no plugin: SOLACE is a few
-Python scripts that Rhino runs.
+You need **Rhino 8** (Windows).
 
-### Install in 2 minutes (once)
+### Install (once)
 
-1. Download this repository and keep the folder somewhere it will stay.
-2. In Rhino type `_-RunPythonScript` and pick `scripts/install_solace.py`.
-3. A small **SOLACE toolbar** appears with two buttons, **SOLACE** and **SOLACE Panel**
-   (drag it wherever you like). The same two commands can also be typed: `SOLACE` and
-   `SolacePanel`.
+1. Download [`dist/solace-0.2.9839+21263-rh8-any.yak`](dist/).
+2. Install it: **drag the `.yak` file onto the Rhino window**, then restart Rhino.
+3. Rhino now has a **SOLACE toolbar** (commands `SOLACE` and `SolacePanel`) and Grasshopper
+   has a **SOLACE** tab with four components. The plugin also brings `SOLACE.gh` and the test plan.
 
-(If you moved the folder, run the installer again.)
+To remove it: Rhino's **Package Manager** (`_PackageManager`) → Installed → SOLACE → Uninstall.
 
 ### How to use it
 
@@ -153,31 +157,36 @@ a design move and compare. `Ctrl+Z` undoes a run.
 
 ### Live sliders (optional)
 
-Click **SOLACE Panel**, **Live sliders...** in the window, or right-click SOLACE. It opens `gh/SOLACE.gh` in the background and shows the
+Click **SolacePanel**, or **Live sliders...** in the window. It opens `SOLACE.gh` in the background and shows the
 **Remote Control Panel** with four settings: who it is for, noise weight, how far is too far
 from a quiet room, and what to show. The map updates as you drag a slider *or* edit the
 drawing; there is nothing to connect. Type `Grasshopper` to see the full canvas.
 
 ### Try it on the test plan
 
-Open `gh/SOLACE_test_plans.3dm` and type `SOLACE`. The original plan is on the `SOLACE_`
+Open `gh/SOLACE_test_plans.3dm` and click **SOLACE**, then **Run**. The original plan is on the `SOLACE_`
 layers; an improved version is on the `SOLACE_*_v2` layers. To analyse the improved one,
 delete the objects on the `SOLACE_` layers and move the `_v2` objects onto them
 (or rename the layers).
 
 ### The Grasshopper file
 
-The canvas reads left to right: **0 The plan** (reads the five layers by name, and updates
-when you draw) → **1 Light & Sight** → **B Sound & Refuge** → **2 Visuals**. Each part has
-its own sliders next to it. What every wire and slider does, and why:
+Drag the four components from the **SOLACE** tab, or open `gh/SOLACE.gh`, which reads left to
+right: **SOLACE Plan** (reads the five layers by name, and updates when you draw) →
+**SOLACE Light & Sight** → **SOLACE Sound & Refuge** → **SOLACE Visuals**. Each has its own
+sliders next to it. There is no code on the canvas. What every wire and slider does, and why:
 **[docs/WHAT_LINKS_TO_WHAT.md](docs/WHAT_LINKS_TO_WHAT.md)**.
 
-The `SOLACE` command and the Grasshopper file run the same three scripts in `srcs/`, so
-they give the same numbers.
+### Building the plugin (developers)
 
-To rebuild everything from scratch (both plans and the whole Grasshopper file), run
-`scripts/build_grasshopper_file.py` in Rhino with `_-RunPythonScript`. To build it by hand,
-component by component, follow **[docs/GRASSHOPPER_SETUP.md](docs/GRASSHOPPER_SETUP.md)**.
+1. Edit the library in `plugin/libraries/solace/`.
+2. If the components changed, run `plugin/make_project.py` in Rhino (`_-RunPythonScript`): it
+   writes `plugin/components/SOLACE_components.gh` and `plugin/SOLACE.rhproj`, keeping the
+   component ids.
+3. Build: `"C:\Program Files\Rhino 8\System\RhinoCode.exe" project build plugin\SOLACE.rhproj`
+   → `plugin/build/rh8/` (`.rhp`, `.gha`, `.rui`, `.yak`). Copy the `.yak` to `dist/`.
+4. `scripts/build_grasshopper_file.py` rebuilds `gh/SOLACE.gh` (and its copy in
+   `plugin/Shared/`) from the plugin components.
 
 ## Results on the test plans
 
@@ -200,27 +209,27 @@ of the places that are still busy. That's exactly what the warnings measure.
 ## Repository
 
 ```
+plugin/                      the SOLACE Rhino 8 plugin (Script Editor project)
+  SOLACE.rhproj              project: commands, components, library, shared files
+  make_project.py            writes the components file and SOLACE.rhproj
+  libraries/solace/          the analysis library (plan, light, sound, visuals, app)
+  commands/                  SOLACE.py (window), SolacePanel.py (live sliders)
+  components/                SOLACE_components.gh: the four Grasshopper components
+  Shared/                    SOLACE.gh and the test plan, installed with the plugin
+dist/
+  solace-0.2.*.yak           the plugin, ready to install (drag onto Rhino)
 gh/
-  SOLACE.gh                  ready-made Grasshopper file (one plan, full chain, left to right)
+  SOLACE.gh                  ready-made Grasshopper file using the SOLACE components
   SOLACE_test_plans.3dm      the two test plans on SOLACE_* layers
   SOLACE_GH File.gh          first version (hand-referenced curves)
 srcs/
-  solace_layers.py           component 0: reads the plan from the five SOLACE_ layers, live
-  light_sight_1_analysis.py  component 1: grid, exposure, glare
-  sound_refuge.py            component B: noise, escape, score, warnings, report
-  light_sight_2_visuals.py   component 2: heatmap, 3D landscape, contours, warnings, legend
-  light_sight.py             components 1 + 2 in one script (early version)
-rhino/
-  SOLACE.rui                 the SOLACE toolbar (installed by install_solace.py)
+  light_sight.py             early version of Light & Sight (one script)
 scripts/
-  install_solace.py          run once: adds the SOLACE toolbar and the SOLACE / SolacePanel commands
-  solace.py                  the SOLACE command: layers -> map, warnings, room scores
-  solace_panel.py            the SolacePanel command: SOLACE.gh with sliders in the Remote Control Panel
   build_test_plan.py         draws the original test plan
   build_improved_plan.py     draws the improved plan (+20 m in x, *_v2 layers)
-  build_grasshopper_file.py  builds SOLACE.gh and SOLACE_test_plans.3dm from scratch
+  build_grasshopper_file.py  builds SOLACE.gh from the plugin components
 docs/
-  GRASSHOPPER_SETUP.md       step-by-step setup, video shot list, troubleshooting
+  GRASSHOPPER_SETUP.md       the original paste-in setup (before the plugin)
   WHAT_LINKS_TO_WHAT.md      every wire and slider, and why it is there
   img/                       images in this README
 ```

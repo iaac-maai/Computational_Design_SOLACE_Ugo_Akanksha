@@ -1,6 +1,6 @@
 # SOLACE: what links to what, and why
 
-`gh/SOLACE.gh` reads left to right in four groups. Every wire is listed below with the reason it exists.
+`gh/SOLACE.gh` reads left to right in four groups, one SOLACE plugin component each (no code on the canvas). Every wire is listed below with the reason it exists.
 
 ```
  0 THE PLAN          1 LIGHT & SIGHT         B SOUND & REFUGE          2 VISUALS
@@ -14,17 +14,16 @@
                      spacing, rays (sliders)
                           │
                           ▼
-                     pts, nu, nv, inside, ──► the same 6 ─────────────► the same 6
-                     exposure, glare
-                                              noise_load, escape, ─────► noise_load, escape,
-                                              score, warnings            score, warnings
-                                              report, info, mean_score   ──► coloured map, 3D,
-                                                                             contours, beacons, legend
+                     grid ──────────────────► grid
+                     (points, exposure,
+                      glare in one wire)      result ──────────────────► result
+                                              (score, warnings, noise,   ──► coloured map, 3D,
+                                               walk, report in one wire)     contours, beacons, legend
 ```
 
 ## 0 THE PLAN: read from the five layers
 
-One script component (`srcs/solace_layers.py`) with no inputs. It collects everything on the five `SOLACE_` layers by name, creates the layers if they are missing, and runs again by itself whenever something on those layers is drawn, moved or deleted. Its `info` panel says what it found.
+The **SOLACE Plan** component (from the SOLACE tab) has no inputs. It collects everything on the five `SOLACE_` layers by name, creates the layers if they are missing, and runs again by itself whenever something on those layers is drawn, moved or deleted. Its `info` panel says what it found.
 
 | Output | What is in it | Goes to | Why |
 |---|---|---|---|
@@ -43,17 +42,16 @@ To use another plan: draw it on the `SOLACE_` layers; nothing to pick. The test 
 | spacing | slider, 0.5 m | Distance between grid points. Smaller is finer but slower. |
 | rays | slider, 24 | Sight lines from each point. More gives smoother exposure. |
 
-It outputs the **grid** and two measures. Everything after it uses this grid:
+It outputs the **grid**: one object that carries the points (laid out nu across by nv up,
+point i = v·nu + u), which are inside a room, and two measures per point. Everything after it
+uses this grid. For previewing, it also outputs the inside `points`, `exposure` and `glare`:
 
-- `pts`: the grid points
-- `nu`, `nv`: how many points across and up (needed to find neighbours: point i = v·nu + u)
-- `inside`: True/False, is the point in a room
 - `exposure`: 0–1, how much open space you can see
 - `glare`: 0–1, how close big windows are
 
 ## B SOUND & REFUGE
 
-It gets the **6 grid outputs from 1**. B needs the same points so its numbers line up one-to-one with exposure and glare. It also gets **walls, noise, quiet, rooms** from the plan.
+It gets the **grid** from 1 (one wire carrying the points, exposure and glare). B needs the same points so its numbers line up one-to-one with exposure and glare. It also gets **walls, noise, quiet, rooms** from the plan.
 
 | Control | Default | What it changes |
 |---|---|---|
@@ -86,7 +84,7 @@ It gets the grid from 1 and the results from B, because it colours the grid by t
 
 Its outputs go to three Custom Previews (walls, warning rings and beacons, contours) with colour swatches, and to a Legend.
 
-## Why three scripts and not one?
+## Why separate components and not one?
 
 - **Split by person.** Ugo wrote 1, Akanksha wrote B. Each could work alone because we agreed on the grid format (the "data contract").
 - **Grasshopper can't loop back.** B needs A's grid, and the visuals need both. So the order has to be 1 → B → 2. A component can't feed its output back into an earlier one.
@@ -102,4 +100,4 @@ Every measure runs from 0 (calm) to 1 (too much).
 
 ## The Remote Control Panel
 
-Four settings are also published to Grasshopper's **Remote Control Panel** (group "SOLACE"), so they can be changed from a Rhino side panel without the canvas: who it is for, w_noise, warn_dist and show. Type `SolacePanel` in Rhino (after running `scripts/install_solace.py`) to open it.
+Four settings are also published to Grasshopper's **Remote Control Panel** (group "SOLACE"), so they can be changed from a Rhino side panel without the canvas: who it is for, w_noise, warn_dist and show. Type `SolacePanel` in Rhino (or click it on the SOLACE toolbar) to open it.

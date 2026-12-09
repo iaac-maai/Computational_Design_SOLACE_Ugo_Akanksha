@@ -1,0 +1,116 @@
+{
+  "host": {
+    "name": "Rhino3D",
+    "version": "8.35.26251.13001",
+    "os": "windows",
+    "arch": "x64"
+  },
+  "id": "33d59246-1020-4e8f-ae8d-8419d2ce9f07",
+  "identity": {
+    "name": "SOLACE",
+    "version": "0.2",
+    "publisher": {
+      "name": "Akanksha & Ugo (IAAC MaAI)"
+    },
+    "description": "Sensory map of a floor plan: visual exposure, glare, noise and the walk to a quiet room, combined into one sensory load score for the person the space is for.",
+    "copyright": "Copyright 2026 Akanksha and Ugo",
+    "license": "MIT",
+    "url": "https://github.com/iaac-maai/Computational_Design_SOLACE_Ugo_Akanksha"
+  },
+  "settings": {
+    "buildPath": "build/",
+    "buildTarget": {
+      "host": {
+        "name": "Rhino3D",
+        "version": "8"
+      },
+      "title": "Rhino3D (8.*)",
+      "slug": "rh8"
+    },
+    "publishTarget": {
+      "title": "McNeel Yak Server"
+    }
+  },
+  "codes": [
+    {
+      "id": "339a6261-55a7-447f-8ecd-3cdfaf5aad52",
+      "language": {
+        "id": "*.*.python",
+        "version": "3.*.*"
+      },
+      "title": "SOLACE",
+      "uri": "commands/SOLACE.py"
+    },
+    {
+      "id": "d29fe76c-b9db-459f-89c5-ba75ed6207e7",
+      "language": {
+        "id": "*.*.python",
+        "version": "3.*.*"
+      },
+      "title": "SolacePanel",
+      "uri": "commands/SolacePanel.py"
+    },
+    {
+      "type": "components",
+      "id": "0497a84e-1d09-4b49-be65-e7959d87a38b",
+      "language": {
+        "id": "*.gh1.grasshopper",
+        "version": "1.*.*"
+      },
+      "title": "SOLACE_components.gh",
+      "uri": "components/SOLACE_components.gh",
+      "scripts": [
+        {
+          "id": "faced7e8-5a17-45f5-80aa-2838096709a3",
+          "name": "SOLACE Plan",
+          "nickname": "Plan",
+          "description": "Reads the plan from the five SOLACE_ layers (Rooms, Walls, Windows, Noise, Quiet) and updates when you draw.",
+          "subcat": "SOLACE"
+        },
+        {
+          "id": "d89ef032-6635-4a06-9b30-5177b402a5a1",
+          "name": "SOLACE Light & Sight",
+          "nickname": "Light",
+          "description": "Lays a grid over the rooms. Per point: visual exposure (isovist area) and glare (closeness of windows).",
+          "subcat": "SOLACE"
+        },
+        {
+          "id": "c9abc679-3fe0-4375-92dd-ca89fe5b93bb",
+          "name": "SOLACE Sound & Refuge",
+          "nickname": "Sound",
+          "description": "Per point: noise (walls block it) and the walk to the nearest quiet room. Mixes all four into a score and marks warnings. who: 0 own weights, 1 balanced, 2 noise sensitive, 3 light sensitive, 4 needs refuge.",
+          "subcat": "SOLACE"
+        },
+        {
+          "id": "ebe3f9c5-9fd2-49e5-85a3-ac2d06af4c93",
+          "name": "SOLACE Visuals",
+          "nickname": "Visuals",
+          "description": "Turns a SOLACE result into the coloured map, 3D landscape, contours, warning marks and legend. show: 0 load, 1 exposure, 2 glare, 3 noise, 4 walk to quiet. vmax: score at full colour.",
+          "subcat": "SOLACE"
+        }
+      ]
+    }
+  ],
+  "libraries": [
+    {
+      "type": "uri",
+      "library": {
+        "base": "libraries/solace/",
+        "language": {
+          "id": "*.*.python",
+          "version": "3.*.*"
+        }
+      }
+    }
+  ],
+  "resources": [
+    {
+      "id": "5ec04d07-f8a0-52ac-b326-366dd8446932",
+      "uri": "Shared/SOLACE.gh"
+    },
+    {
+      "id": "18dd6727-30a7-5a3f-a747-d53d174e5ac6",
+      "uri": "Shared/SOLACE_test_plans.3dm"
+    }
+  ]
+}

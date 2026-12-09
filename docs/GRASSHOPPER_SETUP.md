@@ -1,5 +1,13 @@
 # SOLACE: Grasshopper setup, step by step
 
+> **Note:** this guide describes the first version of SOLACE, where the code was pasted into
+> Grasshopper Script components. SOLACE is now a Rhino plugin with its own components (see the
+> README). The code this guide refers to now lives in the `solace` library:
+> `srcs/light_sight_1_analysis.py` → `plugin/libraries/solace/light.py`,
+> `srcs/sound_refuge.py` → `sound.py`, `srcs/light_sight_2_visuals.py` → `visuals.py`.
+> The old files are in the git history.
+
+
 ## Quick start (2 minutes): open the ready-made file
 1. In Rhino 8, open **`gh/SOLACE_test_plans.3dm`**. It holds the original plan and the improved plan.
 2. Type `Grasshopper`, then *File → Open* **`gh/SOLACE.gh`**.

@@ -1,23 +1,19 @@
 #! python3
 """
-SOLACE - builds the complete Grasshopper definition automatically.
+SOLACE - builds gh/SOLACE.gh from the SOLACE plugin components.
 
-Run in Rhino 8 on an EMPTY file:  type ScriptEditor, open this file, press Run.
-(or from a terminal:  Rhino.exe /runscript="_-RunPythonScript path\\to\\build_grasshopper_file.py")
+Run in Rhino 8 on an EMPTY file:  _-RunPythonScript path\\to\\build_grasshopper_file.py
+(the SOLACE plugin must be installed, or built in plugin/build/rh8)
 
 It will
   1. draw the original and the improved test plans (scripts/build_test_plan.py, build_improved_plan.py)
-  2. lay out ONE simple definition, left to right, the way you would by hand:
-        5 geometry params (set to the original plan's curves and points)
-        -> 1 Light & Sight -> B Sound & Refuge -> 2 Visuals -> previews
-     each script with its own sliders next to it
+  2. lay out one definition, left to right, with the four SOLACE components:
+        SOLACE Plan -> SOLACE Light & Sight -> SOLACE Sound & Refuge -> SOLACE Visuals -> previews
+     each with its own sliders next to it. The components hold no analysis code:
+     it lives in the solace library inside the plugin (plugin/libraries/solace).
   3. run the definition and write a check report to gh/build_report.txt
-  4. save gh/SOLACE.gh and gh/SOLACE_test_plans.3dm
-
-The plan is read from the SOLACE_ layers by name: draw on them and the file updates.
-
-The script components contain the code from srcs/ at build time. After changing a
-file in srcs/, either run this builder again or paste the file into the component.
+  4. save gh/SOLACE.gh (also copied to plugin/Shared/ for the SolacePanel command)
+     and gh/SOLACE_test_plans.3dm
 """
 import os
 import traceback
@@ -28,7 +24,8 @@ import Rhino
 import scriptcontext as sc
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRCS = os.path.join(REPO, "srcs")
+BUILD = os.path.join(REPO, "plugin", "build", "rh8")
+SHARED_GH = os.path.join(REPO, "plugin", "Shared", "SOLACE.gh")
 OUT_GH = os.path.join(REPO, "gh", "SOLACE.gh")
 OUT_3DM = os.path.join(REPO, "gh", "SOLACE_test_plans.3dm")
 REPORT = os.path.join(REPO, "gh", "build_report.txt")
@@ -62,7 +59,6 @@ import Grasshopper as G                                   # noqa: E402
 from Grasshopper.Kernel import GH_ParameterSide, GH_ParamAccess, GH_RuntimeMessageLevel  # noqa: E402
 from Grasshopper.Kernel.Special import (GH_NumberSlider, GH_ValueList, GH_ValueListItem,  # noqa: E402
                                         GH_Panel, GH_ColourSwatch, GH_Group)
-import RhinoCodePluginGH.Components as RC                 # noqa: E402
 
 doc = G.Kernel.GH_Document()
 SERVER = G.Instances.ComponentServer
@@ -83,46 +79,27 @@ def from_server(name):
     return SERVER.FindObjectByName(name, True, True).CreateInstance()
 
 
-SINGLE_OUTPUTS = {"nu", "nv", "info", "mean_score", "mesh", "landscape"}
+
+_TYPES = {}
 
 
-def script(title, src_file, inputs, outputs, x, y):
-    """inputs: list of (name, 'list'|'item'); outputs: list of names."""
-    with open(os.path.join(SRCS, src_file), encoding="utf-8") as f:
-        src = f.read()
-    comp = RC.Python3Component.Create(title, src, None, True)
-    comp.NickName = title
-    comp.UsingStandardOutputParam = True          # the 'out' output (errors, prints)
-    comp.MarshInputs = True                       # Grasshopper <-> Python list conversion:
-    comp.MarshOutputs = True                      # Python lists <-> Grasshopper lists
-    comp.MarshGuids = False                       # pass geometry itself, not Rhino object ids
-    for i, (name, acc) in enumerate(inputs):
-        p = comp.CreateParameter(GH_ParameterSide.Input, i)
-        p.NickName = name
-        p.Name = name
-        try:
-            p.VariableName = name
-        except Exception:
-            pass
-        p.Access = GH_ParamAccess.list if acc == "list" else GH_ParamAccess.item
-        p.Optional = True
-        comp.Params.RegisterInputParam(p, i)
-    first_out = comp.Params.Output.Count           # after 'out'
-    for k, name in enumerate(outputs):
-        idx = first_out + k
-        p = comp.CreateParameter(GH_ParameterSide.Output, idx)
-        p.NickName = name
-        p.Name = name
-        try:
-            p.VariableName = name
-        except Exception:
-            pass
-        p.Access = GH_ParamAccess.item if name in SINGLE_OUTPUTS else GH_ParamAccess.list
-        comp.Params.RegisterOutputParam(p, idx)
-    comp.Params.OnParametersChanged()
-    comp.VariableParameterMaintenance()
+def solace(name, x, y):
+    """A SOLACE plugin component: from Grasshopper if the plugin is installed, else from plugin/build."""
+    proxy = SERVER.FindObjectByName(name, True, True)
+    if proxy is not None:
+        comp = proxy.CreateInstance()
+    else:
+        if not _TYPES:
+            import clr
+            Rhino.PlugIns.PlugIn.LoadPlugIn(os.path.join(BUILD, "SOLACE.rhp"))   # brings the solace library
+            asm = System.Reflection.Assembly.LoadFrom(os.path.join(BUILD, "SOLACE.Components.gha"))
+            ido = clr.GetClrType(G.Kernel.IGH_DocumentObject)
+            for t in asm.GetTypes():
+                if not t.IsAbstract and ido.IsAssignableFrom(t):
+                    c = System.Activator.CreateInstance(t)
+                    _TYPES[c.Name] = t
+        comp = System.Activator.CreateInstance(_TYPES[name])
     return add(comp, x, y)
-
 
 def inp(comp, name):
     for p in comp.Params.Input:
@@ -190,39 +167,6 @@ def group(name, argb, objs):
     return g
 
 
-# --------------------------------------------------------------------------- definition
-L_OUT = ["rooms", "walls", "windows", "noise", "quiet", "info"]
-A1_IN = [("rooms", "list"), ("walls", "list"), ("windows", "list"), ("spacing", "item"), ("rays", "item")]
-A1_OUT = ["pts", "nu", "nv", "inside", "exposure", "glare", "info"]
-B_IN = [("pts", "list"), ("nu", "item"), ("nv", "item"), ("inside", "list"), ("exposure", "list"),
-        ("glare", "list"), ("walls", "list"), ("noise", "list"), ("quiet", "list"), ("rooms", "list"),
-        ("preset", "item"), ("w_exposure", "item"), ("w_glare", "item"), ("w_noise", "item"),
-        ("w_escape", "item"), ("half_dist", "item"), ("wall_pass", "item"), ("far_walk", "item"),
-        ("warn_score", "item"), ("warn_dist", "item")]
-B_SETTINGS = ("preset", "w_exposure", "w_glare", "w_noise", "w_escape", "half_dist", "wall_pass",
-              "far_walk", "warn_score", "warn_dist")
-B_OUT = ["noise_load", "escape", "escape_m", "score", "warnings", "report", "mean_score", "info"]
-V_IN = [("pts", "list"), ("nu", "item"), ("nv", "item"), ("inside", "list"), ("exposure", "list"),
-        ("glare", "list"), ("score", "list"), ("warnings", "list"), ("walls", "list"),
-        ("noise_load", "list"), ("escape", "list"), ("show", "item"), ("vmax", "item"),
-        ("height", "item"), ("contour", "item")]
-V_OUT = ["mesh", "landscape", "contours", "circles", "rings", "beacons", "walls3d",
-         "legend_colors", "legend_tags", "info"]
-
-from Grasshopper.Kernel.Types import GH_Curve, GH_Point          # noqa: E402
-from Grasshopper.Kernel.Parameters import Param_Curve, Param_Point  # noqa: E402
-
-PINK, PEACH, AQUA, GREY, CREAM = ((150, 244, 128, 196), (150, 255, 196, 160), (150, 120, 205, 215),
-                                  (150, 200, 200, 205), (150, 225, 222, 235))
-
-
-def referenced(param, layer, make):
-    """Fill a geometry param with the Rhino objects on a layer (like 'Set Multiple Curves')."""
-    ids = [o.Id for o in Rhino.RhinoDoc.ActiveDoc.Objects.FindByLayer(layer)]
-    for i in ids:
-        param.PersistentData.Append(make(i))
-    return len(ids)
-
 
 def note_panel(text, x, y, w=300, h=70):
     p = panel("note", x, y, w, h, text)
@@ -237,63 +181,63 @@ def note_above(text, objs, w=300, h=90):
     return note_panel(text, left, top - h - 25, w, h)
 
 
-def build():
-    objs = {}
 
-    # ---- 0 INPUT: the plan, read from the five SOLACE layers by name (updates when you draw)
-    lay = script("0 The plan", "solace_layers.py", [], L_OUT, 0, 140)
-    geo = {"Rooms": outp(lay, "rooms"), "Walls": outp(lay, "walls"), "Windows": outp(lay, "windows"),
-           "Noise": outp(lay, "noise"), "Quiet": outp(lay, "quiet")}
+PINK, PEACH, AQUA, CREAM = ((150, 244, 128, 196), (150, 255, 196, 160), (150, 120, 205, 215),
+                            (150, 225, 222, 235))
+
+
+def build():
+    # ---- 0 THE PLAN: read from the five SOLACE_ layers by name (updates when you draw)
+    lay = solace("SOLACE Plan", 0, 140)
+    for nm in ("rooms", "walls", "windows", "noise", "quiet"):
+        outp(lay, nm).Hidden = True
     pl = panel("plan found", 0, 330, 220, 60)
     wire(outp(lay, "info"), pl)
     group("0 THE PLAN", CREAM, [lay, pl, note_above(
         "0 THE PLAN\nReads everything on the SOLACE_ layers (Rooms, Walls, Windows, Noise, Quiet). "
         "Draw or edit there and SOLACE updates.", [lay, pl], 220, 110)])
 
-    # ---- 1 LIGHT & SIGHT (Person A)
+    # ---- 1 LIGHT & SIGHT (Ugo)
     sp = slider("spacing", 0.25, 2.0, 0.5, 2, 180, 400)
     ry = slider("rays", 8, 72, 24, 0, 180, 430, integer=True)
-    a1 = script("1 Light & Sight", "light_sight_1_analysis.py", A1_IN, A1_OUT, 420, 120)
-    a1.Hidden = True
-    for nm, src in (("rooms", geo["Rooms"]), ("walls", geo["Walls"]), ("windows", geo["Windows"]),
-                    ("spacing", sp), ("rays", ry)):
-        wire(src, inp(a1, nm))
+    a1 = solace("SOLACE Light & Sight", 420, 140)
+    for nm in ("rooms", "walls", "windows"):
+        wire(outp(lay, nm), inp(a1, nm))
+    wire(sp, inp(a1, "spacing"))
+    wire(ry, inp(a1, "rays"))
     pa = panel("info A", 420, 330, 240, 60)
     wire(outp(a1, "info"), pa)
-    group("1 LIGHT & SIGHT (Person A)", PEACH, [sp, ry, a1, pa, note_above(
+    group("1 LIGHT & SIGHT (Ugo)", PEACH, [sp, ry, a1, pa, note_above(
         "1 LIGHT & SIGHT (Ugo)\nLays a grid over the rooms. Per point: how much space you can see (exposure) "
         "and how close bright windows are (glare).", [sp, ry, a1, pa], 300, 90)])
 
-    # ---- B SOUND & REFUGE (Person B)
+    # ---- B SOUND & REFUGE (Akanksha)
     bx = 800
-    ctl = {}
-    ctl["preset"] = slider("who it is for", 0, 4, 1, 0, bx, 130, integer=True)
+    ctl = {"who": slider("who it is for", 0, 4, 1, 0, bx, 130, integer=True)}
     rows = [("w_exposure", 0, 3, 1, 1), ("w_glare", 0, 3, 1, 1), ("w_noise", 0, 3, 1, 1), ("w_escape", 0, 3, 1, 1),
             ("half_dist", 0.5, 10, 3, 1), ("wall_pass", 0, 1, 0.4, 2), ("far_walk", 5, 50, 20, 0),
             ("warn_score", 0, 1, 0.5, 2), ("warn_dist", 0, 20, 6, 1)]
     yy = 175
-    for k, (nm, lo, hi, val, dec) in enumerate(rows):
+    for nm, lo, hi, val, dec in rows:
         if nm in ("half_dist", "warn_score"):
             yy += 14                                  # small gap between the three slider families
         ctl[nm] = slider(nm, lo, hi, val, dec, bx, yy)
         yy += 28
-    b = script("B Sound & Refuge", "sound_refuge.py", B_IN, B_OUT, bx + 300, 120)
-    b.Hidden = True
-    for nm in ("pts", "nu", "nv", "inside", "exposure", "glare"):
-        wire(outp(a1, nm), inp(b, nm))
-    for nm, key in (("walls", "Walls"), ("noise", "Noise"), ("quiet", "Quiet"), ("rooms", "Rooms")):
-        wire(geo[key], inp(b, nm))
-    for nm in B_SETTINGS:
-        wire(ctl[nm], inp(b, nm))
+    b = solace("SOLACE Sound & Refuge", bx + 300, 140)
+    wire(outp(a1, "grid"), inp(b, "grid"))
+    for nm in ("walls", "noise", "quiet", "rooms"):
+        wire(outp(lay, nm), inp(b, nm))
+    for nm, s in ctl.items():
+        wire(s, inp(b, nm))
     pb = panel("info B", bx + 300, 560, 300, 70)
     wire(outp(b, "info"), pb)
     prr = panel("room report", bx + 300, 640, 300, 110)
     wire(outp(b, "report"), prr)
-    group("B SOUND & REFUGE (Person B)", AQUA, list(ctl.values()) + [b, pb, prr, note_above(
+    group("B SOUND & REFUGE (Akanksha)", AQUA, list(ctl.values()) + [b, pb, prr, note_above(
         "B SOUND & REFUGE (Akanksha)\nPer point: noise (walls block it) and the walk to the nearest quiet room. "
         "Mixes all four into a score and marks warnings.\nwho it is for: 0 own weights, 1 balanced, "
-        "2 noise sensitive, 3 light sensitive, 4 needs refuge.\nWeights: used when who = 0. half_dist / wall_pass / far_walk: "
-        "how sound and walking count. warn_*: when a point is a warning.", list(ctl.values()) + [b, pb, prr], 300, 150)])
+        "2 noise sensitive, 3 light sensitive, 4 needs refuge.\nWeights: used when who = 0.",
+        list(ctl.values()) + [b, pb, prr], 300, 150)])
 
     # ---- 2 VISUALS
     vx = 1500
@@ -301,15 +245,12 @@ def build():
     vm = slider("vmax", 0.3, 1.0, 0.7, 2, vx, 175)
     hg = slider("height", 0, 8, 4, 1, vx, 203)
     ct = slider("contour", 0, 1, 0.25, 2, vx, 231)
-    v = script("2 Visuals", "light_sight_2_visuals.py", V_IN, V_OUT, vx + 280, 120)
-    for nm in ("pts", "nu", "nv", "inside", "exposure", "glare"):
-        wire(outp(a1, nm), inp(v, nm))
-    for nm in ("score", "warnings", "noise_load", "escape"):
-        wire(outp(b, nm), inp(v, nm))
-    wire(geo["Walls"], inp(v, "walls"))
+    v = solace("SOLACE Visuals", vx + 280, 140)
+    wire(outp(b, "result"), inp(v, "result"))
+    wire(outp(lay, "walls"), inp(v, "walls"))
     for nm, src in (("show", show), ("vmax", vm), ("height", hg), ("contour", ct)):
         wire(src, inp(v, nm))
-    for nm in ("mesh", "circles", "contours", "rings", "beacons", "walls3d"):
+    for nm in ("circles", "contours", "rings", "beacons", "walls3d", "landscape"):
         outp(v, nm).Hidden = True
     pv = panel("info visuals", vx + 280, 440, 260, 60)
     wire(outp(v, "info"), pv)
@@ -330,10 +271,10 @@ def build():
     wire(outp(v, "legend_tags"), lg.Params.Input[1])
     vis.append(lg)
     group("2 VISUALS", PINK, vis + [note_above(
-        "2 VISUALS\nTurns the numbers into the coloured map, 3D landscape, contours and warning beacons. "
+        "2 VISUALS\nTurns the result into the coloured map, 3D landscape, contours and warning beacons. "
         "show: 0 load, 1 exposure, 2 glare, 3 noise, 4 walk to quiet. vmax: score at full colour.", vis, 300, 90)])
     publish_panel(ctl, show)
-    return {"a1": a1, "b": b, "v": v, "lay": lay}
+    return {"lay": lay, "a1": a1, "b": b, "v": v}
 
 
 def publish_panel(ctl, show):
@@ -343,7 +284,7 @@ def publish_panel(ctl, show):
     g.Name = "SOLACE"
     g.Colour = SD.Color.FromArgb(255, 98, 104, 222)
     for label, obj in (("Who it is for: 0 own weights, 1 balanced, 2 noise sensitive, 3 light sensitive, "
-                        "4 needs refuge", ctl["preset"]),
+                        "4 needs refuge", ctl["who"]),
                        ("Noise weight (used when who = 0)", ctl["w_noise"]),
                        ("A quiet room is too far beyond (m)", ctl["warn_dist"]),
                        ("Show: 0 load, 1 exposure, 2 glare, 3 noise, 4 walk to quiet", show)):
@@ -372,11 +313,10 @@ try:
     doc.NewSolution(True)
 
     note("\n=== solution check (inside Rhino %s)" % Rhino.RhinoApp.Version)
-    for key in ("a1", "b", "v"):
+    for key in ("lay", "a1", "b", "v"):
         comp = ch[key]
         check(comp.NickName, comp)
         note("   %s info: %s" % (comp.NickName, " | ".join(values(outp(comp, "info")))))
-    note("   plan: %s" % " | ".join(values(outp(ch["lay"], "info"))))
     note("   remote panel groups: %d" % doc.RemotePanelLayout.Count)
     note("   mean load: %s" % values(outp(ch["b"], "mean_score")))
     note("   warnings: %d" % sum(1 for x in values(outp(ch["b"], "warnings")) if x == "True"))
@@ -385,6 +325,9 @@ try:
 
     io = G.Kernel.GH_DocumentIO(doc)
     note("\nsaved %s: %s" % (OUT_GH, io.SaveQuiet(OUT_GH)))
+    import shutil
+    shutil.copyfile(OUT_GH, SHARED_GH)
+    note("copied to %s" % SHARED_GH)
     opts = Rhino.FileIO.FileWriteOptions()
     note("saved %s: %s" % (OUT_3DM, Rhino.RhinoDoc.ActiveDoc.WriteFile(OUT_3DM, opts)))
 except Exception:
